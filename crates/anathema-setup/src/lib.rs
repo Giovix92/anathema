@@ -15,3 +15,7 @@ pub const XCP2: &[u8] = include_bytes!("../assets/xcp2.bin");
 
 /// Starts tmpfs and the fs compression kexts right before launchd (tools/loadkexts.c).
 pub const XCP3: &[u8] = include_bytes!("../assets/xcp3.bin");
+
+/// Early-boot progress markers (tools/mkmark.py): hooks on kernel boot functions that leave the
+/// furthest point reached in CMOS, shown on the next boot as "previous boot trail: last marker N".
+pub const XMARK: &[u8] = include_bytes!("../assets/xmark.bin");

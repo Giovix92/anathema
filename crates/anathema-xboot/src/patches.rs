@@ -53,6 +53,18 @@ pub const AMD_PATCHES: &[Patch] = &[
         why: "cpu topology: the kernel is told 1 thread per package, so the shared cache must say 1 too or it divides by zero",
     },
     Patch {
+        va: 0xffffff80003e8185,
+        expect: &[0x41, 0x8b, 0x86, 0x94, 0x01, 0x00, 0x00],
+        replace: &[0x41, 0x8b, 0x86, 0x90, 0x01, 0x00, 0x00],
+        why: "cpu topology: logical threads per core = cores / cores (1), not cpuid logical cpus / cores (16 / 1 on zen 5)",
+    },
+    Patch {
+        va: 0xffffff80003e81c2,
+        expect: &[0x41, 0x8b, 0x86, 0xcc, 0x00, 0x00, 0x00],
+        replace: &[0x41, 0x8b, 0x86, 0xc8, 0x00, 0x00, 0x00],
+        why: "cpu topology: physical threads per core = cores / cores (1), or the 1-thread shared cache above divides to 0 and then by zero",
+    },
+    Patch {
         va: 0xffff_ff80_003e_589b,
         expect: &[0x0f, 0x85, 0x04, 0x03, 0x00, 0x00],
         replace: &[0x90, 0x90, 0x90, 0x90, 0x90, 0x90],

@@ -22,42 +22,100 @@ fn acpi_checksum_and_aml_cpu_scan() {
     // Too short -> empty scan
     let short = scan_aml_for_cpus(&[0u8; 36]);
     assert!(!short.has_processor);
-    assert_eq!(short.pltf_cpus, 0);
+    assert!(short.pltf_cpus.is_empty());
 
-    // ACPI0007 without PLTF/C000 -> ignored
-    let mut no_pltf = vec![0u8; 64];
-    no_pltf[36..44].copy_from_slice(b"ACPI0007");
-    assert_eq!(scan_aml_for_cpus(&no_pltf).pltf_cpus, 0);
+    // ACPI0007 devices outside a PLTF device -> ignored
+    let mut no_pltf = vec![0u8; 36];
+    no_pltf.extend(cpu_dev(b"C000", &[0x00]));
+    assert!(scan_aml_for_cpus(&no_pltf).pltf_cpus.is_empty());
 
-    // Valid B550-style DSDT body with PLTF, C000, and 4 ACPI0007 devices
-    let mut b550 = vec![0u8; 36];
-    b550.extend_from_slice(b"PLTF");
-    b550.extend_from_slice(b"C000");
-    for _ in 0..4 {
-        b550.extend_from_slice(b"ACPI0007");
-    }
+    // B550 style: \_SB.PLTF.C000.., _UID Zero, One, then BytePrefix values
+    let uids: [&[u8]; 4] = [&[0x00], &[0x01], &[0x0a, 2], &[0x0a, 3]];
+    let b550 = dsdt(&pltf((0..4).map(|i| cpu_dev(&[b'C', b'0', b'0', b'0' + i as u8], uids[i])).collect()));
     let s1 = scan_aml_for_cpus(&b550);
     assert!(!s1.has_processor);
-    assert_eq!(s1.pltf_cpus, 4);
+    assert_eq!(s1.pltf_cpus, vec![(*b"C000", 0), (*b"C001", 1), (*b"C002", 2), (*b"C003", 3)]);
+
+    // ASUS TUF A15 (Ryzen 7 7735HS) style: P000..P00F, _UID 1..16 like the MADT processor ids
+    let hex = b"0123456789ABCDEF";
+    let tuf = dsdt(&pltf(
+        (0..16)
+            .map(|i| {
+                let uid: Vec<u8> = if i == 0 { vec![0x01] } else { vec![0x0a, i as u8 + 1] };
+                cpu_dev(&[b'P', b'0', b'0', hex[i]], &uid)
+            })
+            .collect(),
+    ));
+    let s3 = scan_aml_for_cpus(&tuf);
+    assert_eq!(s3.pltf_cpus.len(), 16);
+    assert_eq!(s3.pltf_cpus[0], (*b"P000", 1));
+    assert_eq!(s3.pltf_cpus[15], (*b"P00F", 16));
 
     // Existing ProcessorOp (0x5b 0x83) is reported
-    b550.extend_from_slice(&[0x5b, 0x83]);
-    let s2 = scan_aml_for_cpus(&b550);
+    let mut with_proc = b550.clone();
+    with_proc.extend_from_slice(&[0x5b, 0x83]);
+    let s2 = scan_aml_for_cpus(&with_proc);
     assert!(s2.has_processor);
-    assert_eq!(s2.pltf_cpus, 4);
+    assert_eq!(s2.pltf_cpus.len(), 4);
 
     // Thread count is capped at 32
-    let mut many = vec![0u8; 36];
-    many.extend_from_slice(b"PLTF C000 ");
-    for _ in 0..40 {
-        many.extend_from_slice(b"ACPI0007 ");
+    let many = dsdt(&pltf((0..40).map(|i| cpu_dev(&[b'C', b'0', b'0' + i / 10, b'0' + i % 10], &[0x0a, i])).collect()));
+    assert_eq!(scan_aml_for_cpus(&many).pltf_cpus.len(), 32);
+
+    // The real table, when given: ANATHEMA_DSDT=path\to\DSDT.aml
+    if let Ok(p) = std::env::var("ANATHEMA_DSDT") {
+        let real = std::fs::read(p).unwrap();
+        let s = scan_aml_for_cpus(&real);
+        eprintln!("real dsdt: processor objects {}, pltf cpus {:?}", s.has_processor, s.pltf_cpus);
+        assert!(!s.pltf_cpus.is_empty());
     }
-    assert_eq!(scan_aml_for_cpus(&many).pltf_cpus, 32);
+}
+
+/// AML PkgLength for a package whose contents (after the length) take `n` bytes.
+fn pkg(n: usize) -> Vec<u8> {
+    if n + 1 < 0x40 {
+        vec![(n + 1) as u8]
+    } else {
+        let t = n + 2;
+        vec![0x40 | (t & 15) as u8, (t >> 4) as u8]
+    }
+}
+
+fn cpu_dev(name: &[u8; 4], uid: &[u8]) -> Vec<u8> {
+    let mut c = name.to_vec();
+    c.extend_from_slice(b"\x08_HID\x0dACPI0007\x00\x08_UID");
+    c.extend_from_slice(uid);
+    let mut d = vec![0x5b, 0x82];
+    d.extend(pkg(c.len()));
+    d.extend(c);
+    d
+}
+
+fn pltf(devs: Vec<Vec<u8>>) -> Vec<u8> {
+    let mut c = b"PLTF\x08_HID\x0dACPI0010\x00".to_vec();
+    for d in devs {
+        c.extend(d);
+    }
+    let n = c.len();
+    let mut d = vec![0x5b, 0x82];
+    // always a 2 byte length, like the real tables
+    let t = n + 2;
+    d.extend_from_slice(&[0x40 | (t & 15) as u8, (t >> 4) as u8]);
+    d.extend(c);
+    d
+}
+
+fn dsdt(body: &[u8]) -> Vec<u8> {
+    let mut t = vec![0u8; 36];
+    t.extend_from_slice(body);
+    t
 }
 
 #[test]
 fn builds_valid_amd_cpu_ssdt_and_updates_xsdt_rsdp() {
-    let ssdt = build_amd_cpu_ssdt(16);
+    let hex = b"0123456789ABCDEF";
+    let cpus: Vec<([u8; 4], u8)> = (0..16).map(|i| ([b'C', b'0', b'0', hex[i]], i as u8)).collect();
+    let ssdt = build_amd_cpu_ssdt(&cpus);
     assert_eq!(&ssdt[..4], b"SSDT");
     assert_eq!(u32::from_le_bytes(ssdt[4..8].try_into().unwrap()) as usize, ssdt.len());
     assert_eq!(&ssdt[10..16], b"ANTHMA");
@@ -71,6 +129,15 @@ fn builds_valid_amd_cpu_ssdt_and_updates_xsdt_rsdp() {
     assert!(ssdt.windows(16).any(|w| w == b"PR00\x00\x10\x08\x00\x00\x06\xa4\\\x2f\x03_S"));
     assert!(ssdt.windows(12).any(|w| w == b"_SB_PLTFC000"));
     assert!(ssdt.windows(12).any(|w| w == b"_SB_PLTFC00F"));
+
+    // processor ids come from _UID, alias targets from the device names
+    let tuf: Vec<([u8; 4], u8)> = (0..16).map(|i| ([b'P', b'0', b'0', hex[i]], i as u8 + 1)).collect();
+    let t = build_amd_cpu_ssdt(&tuf);
+    assert_eq!(t.iter().fold(0u8, |a, &b| a.wrapping_add(b)), 0);
+    assert!(t.windows(6).any(|w| w == b"PR00\x01\x10"));
+    assert!(t.windows(6).any(|w| w == b"PR15\x10\x10"));
+    assert!(t.windows(12).any(|w| w == b"_SB_PLTFP00F"));
+    assert!(!t.windows(8).any(|w| w == b"_SB_PLTFC"));
 
     // XSDT append
     let mut xsdt = vec![0u8; 44];

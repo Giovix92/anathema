@@ -98,7 +98,7 @@ mod uefi_app {
             }
             let xsdt = acpi_table(core::ptr::read_unaligned((rsdp + 24) as *const u64));
             let mut has_processor = false;
-            let mut threads = 0usize;
+            let mut cpus: Vec<anathema_xboot::acpi::PltfCpu> = Vec::new();
             for e in xsdt[36..].chunks_exact(8) {
                 let at = u64::from_le_bytes(e.try_into().unwrap());
                 let t = acpi_table(at);
@@ -116,10 +116,11 @@ mod uefi_app {
                 }
                 let scan = scan_aml_for_cpus(aml);
                 has_processor |= scan.has_processor;
-                if scan.pltf_cpus > 0 {
-                    threads = scan.pltf_cpus;
+                if !scan.pltf_cpus.is_empty() {
+                    cpus = scan.pltf_cpus;
                 }
             }
+            let threads = cpus.len();
             if threads == 0 || (has_processor && !force) {
                 println!(
                     "acpi: cpu table not needed (processor objects {}, pltf cpus {})",
@@ -127,7 +128,15 @@ mod uefi_app {
                 );
                 return;
             }
-            let ssdt = build_amd_cpu_ssdt(threads);
+            let (first, last) = (cpus[0], cpus[threads - 1]);
+            println!(
+                "acpi: pltf cpus {}..{} uid {}..{}",
+                core::str::from_utf8(&first.0).unwrap_or("?"),
+                core::str::from_utf8(&last.0).unwrap_or("?"),
+                first.1,
+                last.1
+            );
+            let ssdt = build_amd_cpu_ssdt(&cpus);
             let ssdt_off = align_up((xsdt.len() + 8) as u64, 64) as usize;
             let total = ssdt_off + ssdt.len();
             let Ok(mem) = boot::allocate_pages(
