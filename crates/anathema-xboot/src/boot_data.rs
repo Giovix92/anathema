@@ -1,5 +1,6 @@
 use crate::macho::rd32;
 use alloc::vec;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 pub const DEFAULT_ARGS: &str =
@@ -49,6 +50,11 @@ pub fn set_boot_args_csr(ba: &mut [u8], config: u32) {
     let flags = u16::from_le_bytes([ba[6], ba[7]]) | BA_FLAG_CSR_ACTIVE_CONFIG;
     ba[6..8].copy_from_slice(&flags.to_le_bytes());
     ba[BA_CSR_ACTIVE_CONFIG..BA_CSR_ACTIVE_CONFIG + 4].copy_from_slice(&config.to_le_bytes());
+}
+
+/// `args` without its `serial=` boot-arg.
+pub fn without_serial_arg(args: &str) -> String {
+    args.split_whitespace().filter(|t| !t.starts_with("serial=")).collect::<Vec<_>>().join(" ")
 }
 
 pub fn align_up(v: u64, a: u64) -> u64 {

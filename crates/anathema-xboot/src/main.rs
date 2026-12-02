@@ -23,7 +23,7 @@ mod uefi_app {
     use anathema_xboot::boot_data::{
         align_up, build_fake_system_table, finalize_boot_args_mmap, init_boot_args, pages,
         prepare_efi_memory_map, set_boot_args_video, tsc_ratio_from_delta, write_amfi_standin,
-        write_identity_tables_and_gdt, write_runtime_stub, AMFI_GLOBAL_PA, DEFAULT_ARGS,
+        without_serial_arg, write_identity_tables_and_gdt, write_runtime_stub, AMFI_GLOBAL_PA, DEFAULT_ARGS,
     };
     use anathema_xboot::dt::build_device_tree;
     use anathema_xboot::macho::{
@@ -377,6 +377,16 @@ mod uefi_app {
         alloc::vec![0u8; 0x2000]
     }
 
+    /// A 16550 at 0x3f8 keeps what is written to its scratch register; with no port the reads come back 0xff.
+    fn com1_present() -> bool {
+        [0x5au8, 0xa5].iter().all(|&v| unsafe {
+            let r: u8;
+            asm!("out dx, al", in("dx") 0x3ffu16, in("al") v, options(nomem, nostack));
+            asm!("in al, dx", out("al") r, in("dx") 0x3ffu16, options(nomem, nostack));
+            r == v
+        })
+    }
+
     fn com1_byte(b: u8) {
         unsafe {
             loop {
@@ -486,6 +496,14 @@ mod uefi_app {
         let args: String = match fs.read(cstr16!("\\anathema\\xargs.txt")) {
             Ok(d) => String::from_utf8_lossy(&d).trim().into(),
             Err(_) => String::from(DEFAULT_ARGS),
+        };
+        // with serial=N the kernel stops drawing boot text after "kdp_core zlib memory" and writes only to com1;
+        // without a com1 port (most laptops) the screen then freezes there while the kernel goes on
+        let args = if !com1_present() && args.split_whitespace().any(|t| t.starts_with("serial=")) {
+            println!("no com1 port: serial= left out of the command line, boot text stays on screen");
+            without_serial_arg(&args)
+        } else {
+            args
         };
         let want_tsc_patch = fs.read(cstr16!("\\anathema\\xpatch-tsc")).is_ok();
         // "AuthenticAMD": the intel kernel needs its cpu identification patched on amd processors

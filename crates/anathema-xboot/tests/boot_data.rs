@@ -227,3 +227,11 @@ fn builds_4gb_identity_page_tables_and_gdt() {
     assert_eq!(u16::from_le_bytes([buf[gdtr_off], buf[gdtr_off + 1]]), 23);
     assert_eq!(rd64(&buf, gdtr_off + 2), tables_pa + gdt_off as u64);
 }
+
+#[test]
+fn drops_only_the_serial_boot_arg() {
+    use anathema_xboot::boot_data::{without_serial_arg, DEFAULT_ARGS};
+    assert_eq!(without_serial_arg(DEFAULT_ARGS), "-v debug=0x14e cpus=1 kt_fixed_zones=200 kt_var_heaps=6");
+    assert_eq!(without_serial_arg("serial=3"), "");
+    assert_eq!(without_serial_arg("-v  rd=md0"), "-v rd=md0");
+}
