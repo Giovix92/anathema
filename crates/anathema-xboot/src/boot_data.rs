@@ -306,3 +306,9 @@ pub fn write_identity_tables_and_gdt(buf: &mut [u8], tables_pa: u64) {
     buf[gdtr_off..gdtr_off + 2].copy_from_slice(&23u16.to_le_bytes());
     write_u64(buf, gdtr_off + 2, tables_pa + gdt_off as u64);
 }
+
+/// The kernel's msgbuf ring in write order (oldest first, from `bufx`), without NUL bytes.
+pub fn ring_text(buf: &[u8], bufx: usize) -> Vec<u8> {
+    let x = bufx.min(buf.len());
+    buf[x..].iter().chain(&buf[..x]).copied().filter(|&b| b != 0).collect()
+}

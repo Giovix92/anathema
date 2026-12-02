@@ -7,3 +7,4 @@ pub mod boot_data;
 pub mod dt;
 pub mod macho;
 pub mod patches;
+pub mod report;

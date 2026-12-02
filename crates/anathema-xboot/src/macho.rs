@@ -258,3 +258,44 @@ pub fn patch_prelink_text_segment(hdr: &mut [u8], base_va: u64, vmsize: u64) -> 
     }
     false
 }
+
+/// Looks up defined symbols by exact name in the kernel's LC_SYMTAB; returns each name's VA, or None.
+/// Out-of-range tables or names give None instead of panicking.
+pub fn find_symbols(k: &[u8], names: &[&str]) -> Vec<Option<u64>> {
+    let mut out = alloc::vec![None; names.len()];
+    if k.len() < 32 || rd32(k, 0) != MH_MAGIC_64 {
+        return out;
+    }
+    let (mut off, ncmds) = (32usize, rd32(k, 16) as usize);
+    for _ in 0..ncmds {
+        if off + 8 > k.len() {
+            break;
+        }
+        let (cmd, size) = (rd32(k, off), rd32(k, off + 4) as usize);
+        if cmd == 0x2 && off + 24 <= k.len() {
+            let (symoff, nsyms) = (rd32(k, off + 8) as usize, rd32(k, off + 12) as usize);
+            let (stroff, strsize) = (rd32(k, off + 16) as usize, rd32(k, off + 20) as usize);
+            let Some(strs) = k.get(stroff..stroff.saturating_add(strsize)) else { return out };
+            for i in 0..nsyms {
+                let e = symoff + i * 16;
+                let Some(ent) = k.get(e..e + 16) else { break };
+                let (strx, ty) = (rd32(ent, 0) as usize, ent[4]);
+                if ty & 0x0e != 0x0e {
+                    continue; // only N_SECT (defined in a section)
+                }
+                let Some(rest) = strs.get(strx..) else { continue };
+                let name = &rest[..rest.iter().position(|&b| b == 0).unwrap_or(rest.len())];
+                for (j, want) in names.iter().enumerate() {
+                    if out[j].is_none() && name == want.as_bytes() {
+                        out[j] = Some(rd64(ent, 8));
+                    }
+                }
+            }
+        }
+        if size == 0 {
+            break;
+        }
+        off += size;
+    }
+    out
+}

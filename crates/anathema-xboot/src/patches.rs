@@ -36,6 +36,30 @@ pub const TSC_RATIO_SITE_PA: u64 = 0x40_198d;
 
 pub const LOG_PA: u64 = 0x400_0000;
 pub const MARKER_MAGIC: u32 = 0x4b52_414d;
+// xnu-13432.41.4 RELEASE_X86_64: `struct msgbuf msgbuf` (magic, size, bufx, bufr, bufc) and
+// `debug_buf_base`/`debug_buf_ptr` (panic text) sit at fixed places in the kernel's __DATA, and so do the
+// buffers they point to, so the next loader start can read the previous run's log out of RAM.
+pub const MSGBUF_PA: u64 = 0xe8_fee8;
+pub const MSG_MAGIC: u32 = 0x06_3061;
+pub const DEBUG_BUF_BASE_PA: u64 = 0xe9_9b08;
+// the loader points both buffers at this area instead (and reports it as part of the kernel image), away from
+// the static ones that firmware reuses while it starts again. layout: 4 KB header with LOG_AREA_MAGIC, the
+// msgbuf ring, then the panic buffer.
+pub const LOG_AREA_PA: u64 = 0x300_0000;
+pub const LOG_AREA_MAGIC: &[u8; 8] = b"ANXLOG01";
+pub const LOG_RING_LEN: u64 = 0x8_0000;
+pub const LOG_PANIC_LEN: u64 = 0x4000;
+// kprintf text (what a serial port would show), a power-of-two ring; its byte count sits at header + 8
+pub const LOG_SERIAL_LEN: u64 = 0x4_0000;
+// header: magic, counters, checkpoint ring and trampolines (see report.rs), then the three text buffers
+pub const LOG_HDR_LEN: u64 = 0x8000;
+pub const LOG_AREA_LEN: u64 = LOG_HDR_LEN + LOG_RING_LEN + LOG_PANIC_LEN + LOG_SERIAL_LEN;
+// kprintf passes PE_kputc to _doprnt with `mov PE_kputc(%rip), %rdx`; the loader makes it `lea cave(%rip), %rdx`
+pub const KPUTC_SITE_PA: u64 = 0xab_6f0b;
+pub const KPUTC_SITE_BYTES: [u8; 7] = [0x48, 0x8b, 0x15, 0x5e, 0x4a, 0x5a, 0x00];
+pub const PE_KPUTC_PA: u64 = 0x105_b970;
+// free text after the xcp2.bin stub (0xc42c40 + 747 bytes) up to the end of __TEXT at 0xc43000
+pub const KPUTC_CAVE_PA: u64 = 0xc4_2f40;
 
 // applied only when \\anathema\\xpatch-amd exists or on AuthenticAMD CPUs: the kernel's cpu
 // identification refuses anything that is not an intel cpu ("Unsupported CPU" in cpuid_set_info).
@@ -661,4 +685,41 @@ pub fn relocate_marker_cave(
         i += 1;
     }
     Some(buf)
+}
+
+fn rel32(from_next: u64, to: u64) -> [u8; 4] {
+    ((to as i64 - from_next as i64) as i32).to_le_bytes()
+}
+
+/// putc stand-in for kprintf: appends `dil` to the serial ring at `ring_pa` (count at `count_pa`, ring length a power
+/// of two), then tail-calls the kernel's own PE_kputc if it is set. All addresses are physical; code runs at
+/// KBASE + pa, so the rip-relative offsets are the same. Clobbers only rax, rcx, rdx (caller-saved).
+pub fn build_kputc_cave(cave_pa: u64, count_pa: u64, ring_pa: u64, ring_len: u64, kputc_ptr_pa: u64) -> Vec<u8> {
+    let mut c: Vec<u8> = Vec::new();
+    let at = |c: &Vec<u8>, extra: usize| cave_pa + (c.len() + extra) as u64;
+    c.extend([0x48, 0x8b, 0x05]); // mov rax, [rip+count]
+    let r = rel32(at(&c, 4), count_pa);
+    c.extend(r);
+    c.extend([0x89, 0xc1]); // mov ecx, eax
+    c.extend([0x81, 0xe1]); // and ecx, ring_len - 1
+    c.extend(((ring_len - 1) as u32).to_le_bytes());
+    c.extend([0x48, 0x8d, 0x15]); // lea rdx, [rip+ring]
+    let r = rel32(at(&c, 4), ring_pa);
+    c.extend(r);
+    c.extend([0x40, 0x88, 0x3c, 0x0a]); // mov [rdx+rcx], dil
+    c.extend([0x48, 0xff, 0xc0]); // inc rax
+    c.extend([0x48, 0x89, 0x05]); // mov [rip+count], rax
+    let r = rel32(at(&c, 4), count_pa);
+    c.extend(r);
+    c.extend([0x48, 0x8b, 0x05]); // mov rax, [rip+PE_kputc]
+    let r = rel32(at(&c, 4), kputc_ptr_pa);
+    c.extend(r);
+    c.extend([0x48, 0x85, 0xc0, 0x74, 0x02, 0xff, 0xe0, 0xc3]); // test rax,rax; jz ret; jmp rax; ret
+    c
+}
+
+/// `lea cave(%rip), %rdx` for the kprintf site, replacing `mov PE_kputc(%rip), %rdx` (both 7 bytes).
+pub fn kputc_site_patch(site_pa: u64, cave_pa: u64) -> [u8; 7] {
+    let r = rel32(site_pa + 7, cave_pa);
+    [0x48, 0x8d, 0x15, r[0], r[1], r[2], r[3]]
 }

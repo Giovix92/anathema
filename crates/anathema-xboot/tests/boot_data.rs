@@ -1,7 +1,7 @@
 use anathema_xboot::boot_data::{
     align_up, build_fake_system_table, crc32, finalize_boot_args_mmap, init_boot_args, pages,
     prepare_efi_memory_map, set_boot_args_video, tsc_ratio_from_delta, write_amfi_standin,
-    write_identity_tables_and_gdt, write_runtime_stub, strip_serial_arg, DEFAULT_ARGS,
+    write_identity_tables_and_gdt, ring_text, write_runtime_stub, strip_serial_arg, DEFAULT_ARGS,
     csr_from_args, set_boot_args_csr, AMFI_COPY_ENTITLEMENT_SLOT, K_OS_BOOLEAN_TRUE_VA,
 };
 use anathema_xboot::macho::{rd32, rd64, KBASE};
@@ -234,4 +234,14 @@ fn drops_only_the_serial_boot_arg() {
     assert_eq!(without_serial_arg(DEFAULT_ARGS), "-v debug=0x14e cpus=1 kt_fixed_zones=200 kt_var_heaps=6");
     assert_eq!(without_serial_arg("serial=3"), "");
     assert_eq!(without_serial_arg("-v  rd=md0"), "-v rd=md0");
+}
+
+#[test]
+fn reads_the_kernel_log_ring_in_write_order() {
+    // not wrapped: text then zeros
+    assert_eq!(ring_text(b"abc\0\0\0", 3), b"abc");
+    // wrapped: oldest part starts at bufx
+    assert_eq!(ring_text(b"lo wor\0hel", 7), b"hello wor");
+    // bufx past the end is clamped
+    assert_eq!(ring_text(b"ab", 9), b"ab");
 }

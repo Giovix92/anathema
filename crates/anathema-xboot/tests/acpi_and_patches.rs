@@ -370,3 +370,22 @@ fn relocates_stub_blobs_amd_cpuid_cave_and_markers() {
         KBASE + 0xe000_0000 + (3 * 10 + 4) * 1024 * 4
     );
 }
+
+#[test]
+fn kputc_cave_and_site_point_where_they_should() {
+    use anathema_xboot::patches::{build_kputc_cave, kputc_site_patch};
+    let rel = |b: &[u8], at: usize, base: u64| {
+        (base + at as u64 + 4).wrapping_add(i32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as i64 as u64)
+    };
+    let cave = build_kputc_cave(0xc4_2f40, 0x300_0008, 0x308_5000, 0x4_0000, 0x105_b970);
+    assert_eq!(cave.len(), 51);
+    assert_eq!(rel(&cave, 3, 0xc4_2f40), 0x300_0008); // load count
+    assert_eq!(u32::from_le_bytes(cave[11..15].try_into().unwrap()), 0x3_ffff); // ring mask
+    assert_eq!(rel(&cave, 18, 0xc4_2f40), 0x308_5000); // ring
+    assert_eq!(rel(&cave, 32, 0xc4_2f40), 0x300_0008); // store count
+    assert_eq!(rel(&cave, 39, 0xc4_2f40), 0x105_b970); // PE_kputc
+    assert_eq!(&cave[43..], &[0x48, 0x85, 0xc0, 0x74, 0x02, 0xff, 0xe0, 0xc3]);
+    let site = kputc_site_patch(0xab_6f0b, 0xc4_2f40);
+    assert_eq!(&site[..3], &[0x48, 0x8d, 0x15]);
+    assert_eq!(rel(&site, 3, 0xab_6f0b), 0xc4_2f40);
+}
