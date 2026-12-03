@@ -418,3 +418,11 @@ and turns the USB SMIs off. It prints each controller's registers before and aft
   `AppleUSBXHCIRequest::prepare`, the event data TRB in `AppleUSBXHCISparseRequest::prepare`) becomes 0, as on
   Linux and Windows. `primaryInterrupt` dispatches transfer events through the same device call as
   `ioInterrupt`. Isochronous TRBs keep interrupter 2 (no USB audio or video in Recovery); Link TRBs carry no IOC.
+- Result (run 23:04, same no-root setup with the patch): every transfer event now comes through
+  `primaryInterrupt` within ~6 ms of its doorbell (most of that is the IOLog itself). The stick enumerates at
+  14.6 s, its SCSI unit at 15.2 s and its media at 16.6 s, against 85.8 s and 92.0 s before. The first Address
+  Device still times out once (10.58 -> aborted at 12.62, code 25; the retry works), a command-ring matter that
+  costs 2-4 s.
+- Next fixed delay, the same in every run: nothing happens from the media (16.6 s) until " found RTC service" at
+  32.7 s. That is XNU's 30 s wait for IORTC (IOKitInitializeTime) running out from ~2.7 s, so no RTC driver
+  publishes in time (the log also says "RTC: lost battery power - time may be invalid" at 1.99 s).
