@@ -426,3 +426,10 @@ and turns the USB SMIs off. It prints each controller's registers before and aft
 - Next fixed delay, the same in every run: nothing happens from the media (16.6 s) until " found RTC service" at
   32.7 s. That is XNU's 30 s wait for IORTC (IOKitInitializeTime) running out from ~2.7 s, so no RTC driver
   publishes in time (the log also says "RTC: lost battery power - time may be invalid" at 1.99 s).
+
+### Recovery boots (2026-12-03, ~23:10)
+
+- With the interrupter patch, the normal boot args (no USB/PCI debug logging) and no timed reset, the TUF boots
+  the Tahoe 25G83 Recovery from the stick in the USB-A port, no adapter, to the Recovery UI.
+- Left over: the 30 s IORTC wait, the one Address Device retry, the RAM log lost across resets after root mount,
+  and the 8 s ACPI interpreter stall in `createPortPropertyTable`.
