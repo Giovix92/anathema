@@ -389,3 +389,11 @@ fn kputc_cave_and_site_point_where_they_should() {
     assert_eq!(&site[..3], &[0x48, 0x8d, 0x15]);
     assert_eq!(rel(&site, 3, 0xab_6f0b), 0xc4_2f40);
 }
+
+#[test]
+fn kputc_cave_stays_below_the_marker_caves() {
+    use anathema_xboot::patches::{build_kputc_cave, KPUTC_CAVE_PA};
+    // tools/mkmark.py keeps its caves out of KPUTC_CAVE_PA .. 0xc42fc0
+    let c = build_kputc_cave(KPUTC_CAVE_PA, 0x300_0040, 0x300_1000, 0x10000, 0x105_b970);
+    assert!(KPUTC_CAVE_PA + c.len() as u64 <= 0xc4_2fc0, "kputc cave is {} bytes", c.len());
+}

@@ -80,12 +80,13 @@ FLAGS = [
 # Free, executable padding at the end of the kernel's __TEXT segment (after __eh_frame, which
 # ends at pa 0xc42698), minus what the loader already uses there: the early vm stub (0xc42700,
 # 37 bytes), the early pv repair code (0xc42800, 197 bytes), the commpage stubs (CP_PA 0xc42a00),
-# the AMD cpuid cave (0xc42c00) and xcp2 (CP2_PA 0xc42c40, up to 0x3c0 bytes).
+# the AMD cpuid cave (0xc42c00), xcp2 (CP2_PA 0xc42c40, up to 0x2f0 bytes) and the boot report's kputc
+# cave (KPUTC_CAVE_PA 0xc42f40, under 0x80 bytes; a test in acpi_and_patches.rs holds it to that).
 CAVE_WINDOWS = [
     (0xC426A0, 0xC42700),
     (0xC42730, 0xC42800),
     (0xC428D0, 0xC42A00),
-    (0xC42F30, 0xC43000),
+    (0xC42FC0, 0xC43000),
 ]
 
 PUSH_RBP_MOV = bytes([0x55, 0x48, 0x89, 0xE5])  # push rbp; mov rbp, rsp
