@@ -135,6 +135,7 @@ fn kexts_xcp3_starts_are_linked() {
             "com.apple.filesystems.tmpfs",
             "com.apple.AppleFSCompression.AppleFSCompressionTypeZlib",
             "com.apple.AppleFSCompression.AppleFSCompressionTypeDataless",
+            "com.apple.filesystems.lifs",
         ]
     );
     for id in &ids {
