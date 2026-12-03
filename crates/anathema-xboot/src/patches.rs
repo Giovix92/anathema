@@ -223,12 +223,27 @@ pub const NOKEXT_PATCHES: &[Patch] = &[Patch {
 // holds until the kext daemon reports that it finished launching. on this boot that report never comes, so
 // the registry root stays busy and every IOKitWaitQuiet caller without a timeout (WindowServer, bluetoothd)
 // blocks forever in IOService::waitQuiet. the patch turns the tail call into adjustBusy(0).
-pub const KEXTD_BUSY_PATCHES: &[Patch] = &[Patch {
-    va: 0xffff_ff80_009d_42cd,
-    expect: &[0xbe, 0x01, 0x00, 0x00, 0x00],
-    replace: &[0xbe, 0x00, 0x00, 0x00, 0x00],
-    why: "StartIOKitMatching: do not hold the registry root busy waiting for the kext daemon",
-}];
+//
+// the second patch is the other half of the same handshake. IOService::initialize() creates
+// gIOMatchDeferList (OSKext::iokitDaemonAvailable() is inlined as true), and every personality with
+// IOMatchDefer (IOUSBHostHIDDevice, IOHIDEventDriver, ...) parks its provider there until
+// iokitDaemonLaunched() -> startDeferredMatches(). that never runs, so usb keyboards and mice got no
+// in-kernel driver. skipping the store leaves the list NULL, and xnu then matches without deferring
+// (matchDeferred = gIOMatchDeferList && ...), as on a kernel with no IOKit daemon.
+pub const KEXTD_BUSY_PATCHES: &[Patch] = &[
+    Patch {
+        va: 0xffff_ff80_009d_42cd,
+        expect: &[0xbe, 0x01, 0x00, 0x00, 0x00],
+        replace: &[0xbe, 0x00, 0x00, 0x00, 0x00],
+        why: "StartIOKitMatching: do not hold the registry root busy waiting for the kext daemon",
+    },
+    Patch {
+        va: 0xffff_ff80_009f_1000,
+        expect: &[0x48, 0x89, 0x1d, 0xe1, 0x0e, 0x6f, 0x00],
+        replace: &[0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00],
+        why: "IOService::initialize: leave gIOMatchDeferList NULL, IOMatchDefer drivers (usb hid) wait for a kext daemon that never reports",
+    },
+];
 
 // always applied: work_interval_ctl() asks priv_check_cred(PRIV_WORK_INTERVAL) before creating a work
 // interval. the privilege is normally granted by a MAC policy from the caller's entitlements; with the amfi
