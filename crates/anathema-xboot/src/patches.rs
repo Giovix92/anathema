@@ -570,6 +570,108 @@ pub fn patch_bus_power_no_ec(kext_blob: &mut [u8]) -> usize {
     hits.len()
 }
 
+/// One byte of a kext's code, found by a signature that must occur exactly once.
+pub struct ByteEdit {
+    pub name: &'static str,
+    pub sig: &'static [u8],
+    /// the byte to change, as an offset into `sig`; the signature holds its old value
+    pub off: usize,
+    pub new: u8,
+}
+
+/// AppleUSBXHCI (Tahoe 25G342) points the transfer TRBs of control, bulk and interrupt requests at interrupter 1
+/// (Interrupter Target, TRB dword 2 bits 31:22) and isochronous ones at interrupter 2. With a single MSI message it
+/// runs every interrupter off that one vector, and Intel xHCs raise it for any interrupter. The AMD Rembrandt xHCs
+/// (one MSI message, one MSI-X vector) only raise it for interrupter 0: transfer events then wait in interrupter
+/// 1's ring until something lands on interrupter 0, usually the MFINDEX wrap every 2.048 s, so each USB transfer
+/// takes about 2 s. These edits give those TRBs interrupter 0, as Linux and Windows do; `primaryInterrupt` handles
+/// transfer events like `ioInterrupt`. Isochronous TRBs keep interrupter 2.
+pub const XHCI_PRIMARY_INTERRUPTER: [ByteEdit; 6] = [
+    // AppleUSBXHCIRequest::prepare, setup stage: movl $0x400008, 8(%rcx)
+    ByteEdit {
+        name: "setup trb",
+        sig: &[
+            0x48, 0x8b, 0x00, 0x49, 0x8b, 0x0f, 0x48, 0x89, 0x01, 0xc7, 0x41, 0x08, 0x08, 0x00, 0x40, 0x00, 0x49, 0x8b, 0x04,
+            0x24, 0x4c, 0x89, 0xe7, 0xff, 0x90,
+        ],
+        off: 14,
+        new: 0x00,
+    },
+    // zero-length normal trb: movl $0x400000, 8(%rax,%rcx), then movl $0x421, 12(%rax,%rcx)
+    ByteEdit {
+        name: "zero-length trb",
+        sig: &[
+            0x48, 0xc7, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00, 0xc7, 0x44, 0x08, 0x08, 0x00, 0x00, 0x40, 0x00, 0xc7, 0x44,
+            0x08, 0x0c, 0x21, 0x04, 0x00, 0x00,
+        ],
+        off: 14,
+        new: 0x00,
+    },
+    // normal trbs, last one: movl $0x400000, %ecx (or'ed with the length)
+    ByteEdit {
+        name: "last data trb",
+        sig: &[
+            0x4c, 0x89, 0xe7, 0xff, 0x90, 0x70, 0x01, 0x00, 0x00, 0xb9, 0x00, 0x00, 0x40, 0x00, 0x4c, 0x89, 0xad, 0xc0,
+            0xfe, 0xff, 0xff, 0x49, 0x39, 0xc5, 0x73,
+        ],
+        off: 12,
+        new: 0x00,
+    },
+    // normal trbs, the others: orl $32, %ecx; shll $17, %ecx (td size | interrupter 1 << 5, at bit 17)
+    ByteEdit {
+        name: "data trb",
+        sig: &[
+            0xb8, 0x1f, 0x00, 0x00, 0x00, 0x0f, 0x43, 0xc8, 0x83, 0xc9, 0x20, 0xc1, 0xe1, 0x11, 0x4d, 0x8d, 0x2c, 0x2f,
+            0x49, 0x81, 0xc5, 0xe0, 0xfe, 0xff,
+        ],
+        off: 10,
+        new: 0x00,
+    },
+    // status stage: movl $0x400000, 8(%rax,%rbx)
+    ByteEdit {
+        name: "status trb",
+        sig: &[
+            0x48, 0xc7, 0x04, 0x18, 0x00, 0x00, 0x00, 0x00, 0xc7, 0x44, 0x18, 0x08, 0x00, 0x00, 0x40, 0x00, 0x49, 0x8b,
+            0x04, 0x24, 0x4c, 0x89, 0xe7, 0xff,
+        ],
+        off: 14,
+        new: 0x00,
+    },
+    // AppleUSBXHCISparseRequest::prepare: movl $0x400000, %r8d (its event data and link trbs)
+    ByteEdit {
+        name: "sparse request",
+        sig: &[
+            0x48, 0xc1, 0xe7, 0x04, 0x31, 0xc9, 0x48, 0x89, 0x0c, 0x3e, 0x41, 0xb8, 0x00, 0x00, 0x40, 0x00, 0x44, 0x89,
+            0x44, 0x3e, 0x08, 0xc7, 0x44, 0x3e, 0x0c, 0x20,
+        ],
+        off: 14,
+        new: 0x00,
+    },
+];
+
+/// Applies every edit or none: each signature must occur exactly once. Returns the edits applied, or the name and
+/// hit count of the first one that did not match.
+pub fn apply_byte_edits(kext_blob: &mut [u8], edits: &[ByteEdit]) -> Result<usize, (&'static str, usize)> {
+    let mut at = Vec::with_capacity(edits.len());
+    for e in edits {
+        let hits: Vec<usize> = kext_blob
+            .windows(e.sig.len())
+            .enumerate()
+            .filter(|(_, w)| *w == e.sig)
+            .map(|(i, _)| i)
+            .take(2)
+            .collect();
+        if hits.len() != 1 {
+            return Err((e.name, hits.len()));
+        }
+        at.push(hits[0] + e.off);
+    }
+    for (e, i) in edits.iter().zip(at) {
+        kext_blob[i] = e.new;
+    }
+    Ok(edits.len())
+}
+
 /// Patches `tsc_init`'s `mov rcx, [rip + ...]` to `mov ecx, tsc_ratio; nop; nop`.
 pub fn patch_tsc_ratio_site(site: &mut [u8], tsc_ratio: u32) -> bool {
     if site.len() < 7 || site[0..3] != [0x48, 0x8b, 0x0d] {

@@ -449,3 +449,49 @@ fn bus_power_controller_takes_the_no_ec_path() {
     // same target: je ends at je+6 with rel 0x25a, jmp ends at je+5 with rel 0x25b
     assert_eq!(je + 6 + 0x25a, je + 5 + 0x25b);
 }
+
+#[test]
+fn xhci_interrupter_edits_clear_only_the_interrupter_target() {
+    use anathema_xboot::patches::{apply_byte_edits, XHCI_PRIMARY_INTERRUPTER};
+    for e in XHCI_PRIMARY_INTERRUPTER.iter() {
+        // interrupter 1 is bit 22: 0x40 in the third byte of a dword, or 0x20 before the `shll $17`
+        let old = e.sig[e.off];
+        assert!(old == 0x40 || (old == 0x20 && e.sig[e.off - 2..e.off] == [0x83, 0xc9]), "{}", e.name);
+        assert_eq!(e.new, 0, "{}", e.name);
+    }
+    let mut blob = vec![0u8; 0x800];
+    let mut at = 0x10;
+    for e in XHCI_PRIMARY_INTERRUPTER.iter() {
+        blob[at..at + e.sig.len()].copy_from_slice(e.sig);
+        at += e.sig.len() + 0x30;
+    }
+    let before = blob.clone();
+    assert_eq!(apply_byte_edits(&mut blob, &XHCI_PRIMARY_INTERRUPTER), Ok(6));
+    let changed: Vec<usize> = (0..blob.len()).filter(|&i| blob[i] != before[i]).collect();
+    assert_eq!(changed.len(), 6);
+
+    // all or nothing: a missing or doubled site leaves the blob as it was
+    let mut missing = before.clone();
+    let last = &XHCI_PRIMARY_INTERRUPTER[5];
+    let p = missing.windows(last.sig.len()).position(|w| w == last.sig).unwrap();
+    missing[p] ^= 0xff;
+    let copy = missing.clone();
+    assert_eq!(apply_byte_edits(&mut missing, &XHCI_PRIMARY_INTERRUPTER), Err(("sparse request", 0)));
+    assert_eq!(missing, copy);
+    let mut doubled = before.clone();
+    let first = &XHCI_PRIMARY_INTERRUPTER[0];
+    doubled[0x700..0x700 + first.sig.len()].copy_from_slice(first.sig);
+    assert_eq!(apply_byte_edits(&mut doubled, &XHCI_PRIMARY_INTERRUPTER), Err(("setup trb", 2)));
+}
+
+/// Against the real kext collection when it is around (D:\anathema-cache\out\xkc.bin, or ANATHEMA_XKC).
+#[test]
+fn xhci_interrupter_edits_match_the_kext_collection() {
+    use anathema_xboot::patches::{apply_byte_edits, XHCI_PRIMARY_INTERRUPTER};
+    let path = std::env::var("ANATHEMA_XKC").unwrap_or_else(|_| "D:/anathema-cache/out/xkc.bin".into());
+    let Ok(mut kc) = std::fs::read(&path) else {
+        eprintln!("no {path}, skipped");
+        return;
+    };
+    assert_eq!(apply_byte_edits(&mut kc, &XHCI_PRIMARY_INTERRUPTER), Ok(6));
+}

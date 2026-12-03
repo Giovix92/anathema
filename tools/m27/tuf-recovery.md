@@ -395,3 +395,26 @@ and turns the USB SMIs off. It prints each controller's registers before and aft
   9.967 s. Their port methods are plain `_UPC`/`_PLD` returns, so they were waiting for the ACPI interpreter while
   something else held it for 8 s. The Type-C controllers (37:00.3/.4) finished their ports in a millisecond.
 - Next: the same run with the stick on a Type-C port (other controller) to tell port/controller from stick.
+
+### The event-logging run (2026-12-03, 22:47): transfer events wait for interrupter 0
+
+- Same setup with `AppleUSBXHCIPCI-debug=0x40004048` (event logging and register writes). On XHC1 every bulk
+  transfer of the stick goes: `ringDoorbell` at t, then nothing until t + ~2 s, where `ioInterrupt` handles the
+  TransferEvent and `primaryInterrupt` handles an MFINDEXWrapEvent in the same pass (22.475/22.513,
+  24.519/24.557, 26.563/26.601, ...: one transfer per 2.044 s, the MFINDEX wrap period). Command completions,
+  port changes and the one transfer event that landed on interrupter 0 are handled within milliseconds.
+- So the earlier "the slowness is in transfers" was wrong: the transfers finish at once, but their events go to
+  interrupter 1, and these xHCs raise their single MSI message only for interrupter 0. The events wait in
+  interrupter 1's ring until something lands on interrupter 0, almost always the MFINDEX wrap every 2.048 s. A SCSI
+  command is three transfers (CBW, data, CSW), hence 6 s per command and the 10-30 s steps; the 2 s Address Device
+  timeout (completion code 25) fits too.
+- AppleUSBXHCI::start creates min(MaxIntrs, 8) interrupters (3 on AppleIntelUSBXHCI). With one MSI message they
+  are `AppleUSBXHCIInterrupter`s sharing the vector: `filterOccurred` clears IMAN.IP on all of them and
+  `interruptOccurred` runs `primaryInterrupt`, `ioInterrupt` and `isochronousInterrupt`. Each interrupter gets
+  IMOD 80 us and IMAN.IE, so the software side is right; Intel xHCs evidently raise the shared message for any
+  interrupter, the AMD ones (1022:161d/161e/161f/15d6/15d7 here) do not.
+- Fix (`XHCI_PRIMARY_INTERRUPTER` in patches.rs, six one-byte edits, all or none, each signature unique in
+  xkc.bin): the Interrupter Target of control, bulk and interrupt TRBs (setup, data, zero-length and status in
+  `AppleUSBXHCIRequest::prepare`, the event data TRB in `AppleUSBXHCISparseRequest::prepare`) becomes 0, as on
+  Linux and Windows. `primaryInterrupt` dispatches transfer events through the same device call as
+  `ioInterrupt`. Isochronous TRBs keep interrupter 2 (no USB audio or video in Recovery); Link TRBs carry no IOC.

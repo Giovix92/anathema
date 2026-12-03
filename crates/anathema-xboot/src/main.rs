@@ -37,7 +37,7 @@ mod uefi_app {
     use core::fmt::Write;
     use anathema_xboot::patches::{
         apply_patch_in_buf, build_amd_cpuid_spoof_cave, patch_jmp_rel32, patch_pci_10bit_tags,
-        patch_tsc_ratio_site, patch_wait_forever_probe, patch_bus_power_no_ec, USB_HOST_RESOURCES_PROBES, prepare_commpage_enter_blob, prepare_loadkexts_blob,
+        patch_tsc_ratio_site, patch_wait_forever_probe, patch_bus_power_no_ec, USB_HOST_RESOURCES_PROBES, apply_byte_edits, XHCI_PRIMARY_INTERRUPTER, prepare_commpage_enter_blob, prepare_loadkexts_blob,
         relocate_marker_cave, Patch, PatchOutcome, AMD_BACK_PA, AMD_CAVE_PA, AMD_PATCHES,
         AMD_SITE_PA, CP2_PA, DEBUG_BUF_BASE_PA, LOG_AREA_LEN, LOG_AREA_MAGIC, LOG_HDR_LEN, LOG_AREA_PA, LOG_PANIC_LEN, LOG_RING_LEN, LOG_SERIAL_LEN, KPUTC_CAVE_PA, KPUTC_SITE_BYTES, KPUTC_SITE_PA, PE_KPUTC_PA, build_kputc_cave, kputc_site_patch, MSGBUF_PA, MSG_MAGIC, CPUID_FAMILY_PA, CPUID_MODEL_PA, CPUID_STEPPING_PA, CP_INIT_PA,
         CP_PA, CP_TEXT_INIT_PA, EARLY_VM_PATCHES, FIXED_LOCATOR_PA, AMFI_STANDIN_PATCHES, KEXTD_BUSY_PATCHES, LOAD_INIT_PA, NECP_PATCHES, LOG_PA,
@@ -896,6 +896,15 @@ mod uefi_app {
                 }
                 n => {
                     let _ = writeln!(typec_note, "usb: AppleBusPowerController ec site found {} times, not patched", n);
+                }
+            }
+            // appleusbxhci: amd xhcs raise their one msi only for interrupter 0, so transfers go there
+            match apply_byte_edits(&mut kext_blob, &XHCI_PRIMARY_INTERRUPTER) {
+                Ok(n) => {
+                    let _ = writeln!(typec_note, "usb: AppleUSBXHCI transfer trbs use interrupter 0 ({} sites)", n);
+                }
+                Err((name, n)) => {
+                    let _ = writeln!(typec_note, "usb: AppleUSBXHCI {} site found {} times, interrupters not patched", name, n);
                 }
             }
         }
