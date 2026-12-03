@@ -37,7 +37,7 @@ mod uefi_app {
     use core::fmt::Write;
     use anathema_xboot::patches::{
         apply_patch_in_buf, build_amd_cpuid_spoof_cave, patch_jmp_rel32, patch_pci_10bit_tags,
-        patch_tsc_ratio_site, patch_usb_typec_probe, prepare_commpage_enter_blob, prepare_loadkexts_blob,
+        patch_tsc_ratio_site, patch_wait_forever_probe, USB_HOST_RESOURCES_PROBES, prepare_commpage_enter_blob, prepare_loadkexts_blob,
         relocate_marker_cave, Patch, PatchOutcome, AMD_BACK_PA, AMD_CAVE_PA, AMD_PATCHES,
         AMD_SITE_PA, CP2_PA, DEBUG_BUF_BASE_PA, LOG_AREA_LEN, LOG_AREA_MAGIC, LOG_HDR_LEN, LOG_AREA_PA, LOG_PANIC_LEN, LOG_RING_LEN, LOG_SERIAL_LEN, KPUTC_CAVE_PA, KPUTC_SITE_BYTES, KPUTC_SITE_PA, PE_KPUTC_PA, build_kputc_cave, kputc_site_patch, MSGBUF_PA, MSG_MAGIC, CPUID_FAMILY_PA, CPUID_MODEL_PA, CPUID_STEPPING_PA, CP_INIT_PA,
         CP_PA, CP_TEXT_INIT_PA, EARLY_VM_PATCHES, FIXED_LOCATOR_PA, AMFI_STANDIN_PATCHES, KEXTD_BUSY_PATCHES, LOAD_INIT_PA, NECP_PATCHES, LOG_PA,
@@ -822,15 +822,19 @@ mod uefi_app {
             }
         }
         // iousbhostfamily: the type-c host resources probe waits forever for an smc on any machine with an acpi ec
-        let typec_note = if kext_blob.is_empty() {
-            String::new()
-        } else {
-            match patch_usb_typec_probe(&mut kext_blob) {
-                1 => String::from("usb: type-c host resources probe returns at once (no smc to wait for)\n"),
-                n => alloc::format!("usb: type-c host resources probe found {} times, not patched\n", n),
+        let mut typec_note = String::new();
+        if !kext_blob.is_empty() {
+            for p in USB_HOST_RESOURCES_PROBES.iter() {
+                match patch_wait_forever_probe(&mut kext_blob, p) {
+                    1 => {
+                        let _ = writeln!(typec_note, "usb: {}::probe returns at once (no wait for an smc or ec)", p.name);
+                    }
+                    n => {
+                        let _ = writeln!(typec_note, "usb: {}::probe found {} times, not patched", p.name, n);
+                    }
+                }
             }
-        };
-        print!("{}", typec_note);
+        }
         let xkc = parse_xkc_header(&kext_blob);
         let have_kext = xkc.is_some();
         let cp_blob: Vec<u8> = fs.read(cstr16!("\\anathema\\xcp.bin")).unwrap_or_default();

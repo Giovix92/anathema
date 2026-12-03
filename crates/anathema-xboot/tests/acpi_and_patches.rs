@@ -399,27 +399,35 @@ fn kputc_cave_stays_below_the_marker_caves() {
 }
 
 #[test]
-fn type_c_probe_stops_waiting_for_an_smc() {
-    use anathema_xboot::patches::{patch_usb_typec_probe, USB_TYPEC_PROBE_SIG, USB_TYPEC_WAIT_FOREVER, USB_TYPEC_WAIT_OFF};
-    let probe = |at: usize, blob: &mut Vec<u8>| {
-        blob[at..at + USB_TYPEC_PROBE_SIG.len()].copy_from_slice(&USB_TYPEC_PROBE_SIG);
-        blob[at + USB_TYPEC_WAIT_OFF..at + USB_TYPEC_WAIT_OFF + 7].copy_from_slice(&USB_TYPEC_WAIT_FOREVER);
-    };
-    let mut one = vec![0u8; 0x400];
-    probe(0x40, &mut one);
-    assert_eq!(patch_usb_typec_probe(&mut one), 1);
-    assert_eq!(&one[0x40..0x44], &[0x31, 0xc0, 0xc3, 0xe5]);
+fn type_c_probes_stop_waiting_for_an_smc_or_ec() {
+    use anathema_xboot::patches::{patch_wait_forever_probe, USB_HOST_RESOURCES_PROBES, WAIT_FOREVER};
+    for p in USB_HOST_RESOURCES_PROBES.iter() {
+        let put = |at: usize, blob: &mut Vec<u8>| {
+            blob[at..at + p.sig.len()].copy_from_slice(p.sig);
+            blob[at + p.wait_off..at + p.wait_off + 7].copy_from_slice(&WAIT_FOREVER);
+        };
+        let mut one = vec![0u8; 0x400];
+        put(0x40, &mut one);
+        assert_eq!(patch_wait_forever_probe(&mut one, p), 1, "{}", p.name);
+        assert_eq!(&one[0x40..0x44], &[0x31, 0xc0, 0xc3, 0xe5]);
 
-    // the prologue alone (another function) is not enough
-    let mut other = vec![0u8; 0x400];
-    other[0x40..0x40 + USB_TYPEC_PROBE_SIG.len()].copy_from_slice(&USB_TYPEC_PROBE_SIG);
-    assert_eq!(patch_usb_typec_probe(&mut other), 0);
-    assert_eq!(other[0x40], 0x55);
+        // the prologue alone (another function) is not enough
+        let mut other = vec![0u8; 0x400];
+        other[0x40..0x40 + p.sig.len()].copy_from_slice(p.sig);
+        assert_eq!(patch_wait_forever_probe(&mut other, p), 0);
+        assert_eq!(other[0x40], 0x55);
 
-    // two copies: left alone
-    let mut two = vec![0u8; 0x400];
-    probe(0x10, &mut two);
-    probe(0x200, &mut two);
-    assert_eq!(patch_usb_typec_probe(&mut two), 2);
-    assert_eq!((two[0x10], two[0x200]), (0x55, 0x55));
+        // two copies: left alone
+        let mut two = vec![0u8; 0x400];
+        put(0x10, &mut two);
+        put(0x200, &mut two);
+        assert_eq!(patch_wait_forever_probe(&mut two, p), 2);
+        assert_eq!((two[0x10], two[0x200]), (0x55, 0x55));
+    }
+    // the two signatures do not match each other's probe
+    let (a, b) = (&USB_HOST_RESOURCES_PROBES[0], &USB_HOST_RESOURCES_PROBES[1]);
+    let mut blob = vec![0u8; 0x400];
+    blob[0x40..0x40 + a.sig.len()].copy_from_slice(a.sig);
+    blob[0x40 + b.wait_off..0x40 + b.wait_off + 7].copy_from_slice(&WAIT_FOREVER);
+    assert_eq!(patch_wait_forever_probe(&mut blob, b), 0);
 }

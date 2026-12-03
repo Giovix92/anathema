@@ -324,7 +324,10 @@ and turns the USB SMIs off. It prints each controller's registers before and aft
   embedded controller (PNP0C09) and then calls `waitForMatchingService(AppleSMC, -1)`. Every laptop has an EC, QEMU
   has none, and there is no SMC: the probe never returns, IOResources matching stops there, no file system ever
   loads. The 30 s IORTC/IONVRAM waits in IOKitInitializeTime also time out behind it (RTC "found" at 140-180 s).
-- Fix: `patch_usb_typec_probe` makes that probe return NULL at once (single verified site in xkc.bin), so the plain
-  AppleUSBHostResources wins as in QEMU.
+- Fix: `patch_wait_forever_probe` makes that probe return NULL at once (single verified site in xkc.bin), so the
+  plain AppleUSBHostResources wins as in QEMU.
+- With TypeC out, the next variant, `AppleUSBHostResourcesTypeCBPC`, hung the same way: after finding the EC it
+  waits forever for an IOACPIPlatformDevice named exactly "EC" (a Mac's name; the TUF's is EC0), then looks for
+  SETP/RQOP. Both probes are now patched (`USB_HOST_RESOURCES_PROBES`).
 - Also seen: the DSDT's HPET `_STA` clears HPEN unless the OS answers _OSI("Windows 2006"), so there is no HPET
   ("HPET: map device registers failed"). Not known to matter yet.

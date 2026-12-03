@@ -485,33 +485,53 @@ pub fn patch_pci_10bit_tags(kext_blob: &mut [u8]) -> usize {
     hits.len()
 }
 
-/// Start of `AppleUSBHostResourcesTypeC::probe` (IOUSBHostFamily, Tahoe 25G342) in `xkc.bin`.
-pub const USB_TYPEC_PROBE_SIG: [u8; 27] = [
-    0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x18, 0x48, 0x89,
-    0xd3, 0x48, 0x89, 0x75, 0xc8, 0x49, 0x89, 0xff,
-];
-/// `mov rsi, -1` (no timeout) for its `waitForMatchingService("AppleSMC")`, 0xac bytes into the probe.
-pub const USB_TYPEC_WAIT_FOREVER: [u8; 7] = [0x48, 0xc7, 0xc6, 0xff, 0xff, 0xff, 0xff];
-pub const USB_TYPEC_WAIT_OFF: usize = 0xac;
+/// A host resources probe in IOUSBHostFamily (Tahoe 25G342) that waits forever once it finds an ACPI EC.
+pub struct WaitForeverProbe {
+    pub name: &'static str,
+    /// the probe's first bytes
+    pub sig: &'static [u8],
+    /// where its `mov rsi, -1` (no timeout) for `waitForMatchingService` sits
+    pub wait_off: usize,
+}
+/// `mov rsi, -1`
+pub const WAIT_FOREVER: [u8; 7] = [0x48, 0xc7, 0xc6, 0xff, 0xff, 0xff, 0xff];
 
-/// `AppleUSBHostResourcesTypeC::probe` finds the ACPI embedded controller (PNP0C09, every laptop has one) and then
-/// waits for AppleSMC with no timeout. There is no SMC here, so IOResources matching stops in that probe for good:
-/// apfs, hfs, AppleImage4 and HID never load and the boot disk is never found ("Still waiting for root device").
-/// The probe is made to return NULL at once, so the plain AppleUSBHostResources wins, as on a machine without an
-/// EC. Returns the number of sites found; patches only a single verified one.
-pub fn patch_usb_typec_probe(kext_blob: &mut [u8]) -> usize {
+/// Both Type-C host resources probes look for the ACPI embedded controller (PNP0C09, every laptop has one) and then
+/// wait with no timeout: TypeC for AppleSMC, TypeCBPC for an IOACPIPlatformDevice named exactly "EC" (a Mac's name;
+/// the TUF A15's is EC0). Neither ever comes here, so IOResources matching stops in that probe for good: apfs, hfs,
+/// AppleImage4 and HID never load and the boot disk is never found ("Still waiting for root device").
+pub const USB_HOST_RESOURCES_PROBES: [WaitForeverProbe; 2] = [
+    WaitForeverProbe {
+        name: "AppleUSBHostResourcesTypeC",
+        sig: &[
+            0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x18, 0x48,
+            0x89, 0xd3, 0x48, 0x89, 0x75, 0xc8, 0x49, 0x89, 0xff,
+        ],
+        wait_off: 0xac,
+    },
+    WaitForeverProbe {
+        name: "AppleUSBHostResourcesTypeCBPC",
+        sig: &[
+            0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x50, 0x49, 0x89, 0xd6, 0x48,
+            0x89, 0x75, 0xd0, 0x49, 0x89, 0xff,
+        ],
+        wait_off: 0xb5,
+    },
+];
+
+/// Makes `probe` return NULL at once (`xor eax, eax; ret`), so the plain AppleUSBHostResources wins, as on a machine
+/// without an EC. Returns the number of sites found; patches only a single one whose wait is where it should be.
+pub fn patch_wait_forever_probe(kext_blob: &mut [u8], probe: &WaitForeverProbe) -> usize {
     let hits: Vec<usize> = kext_blob
-        .windows(USB_TYPEC_PROBE_SIG.len())
+        .windows(probe.sig.len())
         .enumerate()
         .filter(|(i, w)| {
-            *w == USB_TYPEC_PROBE_SIG
-                && kext_blob.get(i + USB_TYPEC_WAIT_OFF..i + USB_TYPEC_WAIT_OFF + USB_TYPEC_WAIT_FOREVER.len())
-                    == Some(&USB_TYPEC_WAIT_FOREVER[..])
+            *w == probe.sig && kext_blob.get(i + probe.wait_off..i + probe.wait_off + WAIT_FOREVER.len()) == Some(&WAIT_FOREVER[..])
         })
         .map(|(i, _)| i)
         .collect();
     if hits.len() == 1 {
-        kext_blob[hits[0]..hits[0] + 3].copy_from_slice(&[0x31, 0xc0, 0xc3]); // xor eax, eax; ret
+        kext_blob[hits[0]..hits[0] + 3].copy_from_slice(&[0x31, 0xc0, 0xc3]);
     }
     hits.len()
 }
