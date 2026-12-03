@@ -446,7 +446,7 @@ fn runs_parallel_mock_qemu_with_early_exit_and_overlays() {
     let mock_qemu_img = base.join("qemu-img");
     std::fs::write(
         &mock_qemu_img,
-        "#!/bin/sh\nout=\"\"\nfor a in \"$@\"; do out=\"$a\"; done\nprintf 'QFI\\xfb\\x00\\x00\\x00\\x03' > \"$out\"\n",
+        "#!/bin/sh\nout=\"\"\nfor a in \"$@\"; do out=\"$a\"; done\nprintf 'QFI\\373\\000\\000\\000\\003' > \"$out\"\n",
     )
     .unwrap();
     std::fs::set_permissions(&mock_qemu_img, std::fs::Permissions::from_mode(0o755)).unwrap();

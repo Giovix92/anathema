@@ -1,0 +1,34 @@
+name: sync anathema-dev
+
+# keeps the private dev repo's main identical to this repo's main
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-anathema-dev
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'summythq/anathema'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: push main to anathema-dev
+        env:
+          DEV_SYNC_KEY: ${{ secrets.DEV_SYNC_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$DEV_SYNC_KEY" > ~/.ssh/dev_sync
+          chmod 600 ~/.ssh/dev_sync
+          ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/dev_sync -o IdentitiesOnly=yes"
+          git push --force git@github.com:summythq/anathema-dev.git HEAD:refs/heads/main
+          git push git@github.com:summythq/anathema-dev.git --tags || true

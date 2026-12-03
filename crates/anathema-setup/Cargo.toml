@@ -25,8 +25,10 @@ path = "src/bin/tui.rs"
 anathema-kc = { path = "../anathema-kc" }
 anathema-media = { path = "../anathema-media" }
 crossterm = "0.28"
-eframe = { version = "0.33", default-features = false, features = ["glow", "default_fonts"] }
 ratatui = "0.29"
+
+[target.'cfg(windows)'.dependencies]
+eframe = { version = "0.33", default-features = false, features = ["glow", "default_fonts"] }
 
 [dependencies.windows-sys]
 version = "0.61"

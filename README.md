@@ -1,5 +1,5 @@
 <p align="center">
-  <img src=".github/assets/banner.jpg" alt="Anathema" width="100%">
+  <img src=".github/assets/anathema-banner.png" alt="Anathema" width="100%">
 </p>
 
 <p align="center">
@@ -21,6 +21,8 @@
 </p>
 
 ---
+
+# riftaway7-code here, yes, i am still the owner and developer of Anathema, I have just moved the repository to @thecatthatflies' company and org.
 
 Anathema boots **macOS 27** on a regular PC with **our own boot loader**. No OpenCore. It starts Apple's real Intel macOS 27 kernel from a UEFI loader, loads the kexts it needs, and brings up Apple's real userspace on top.
 

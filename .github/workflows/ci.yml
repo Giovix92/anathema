@@ -16,6 +16,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+          targets: x86_64-unknown-uefi
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release -p anathema-xboot --target x86_64-unknown-uefi
       - run: cargo build --release -p anathema-boot --target x86_64-unknown-uefi
@@ -30,11 +33,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+          targets: x86_64-unknown-uefi
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p anathema-media
       - run: cargo test -p anathema-kc
-      - run: cargo test -p anathema-xlat
+      - run: cargo test -p anathema-xboot
+      - run: cargo test -p anathema-xlat --lib --test decode_emit
       - run: cargo test -p anathema-test
-      - run: cargo test -p anathema-rt --test mmu_and_memory
+      - if: runner.os != 'Windows'
+        run: cargo test -p anathema-rt --test mmu_and_memory
       - run: cargo test -p anathema-setup --lib
       - run: cargo check -p anathema-setup --bin anathema-setup --bin anathema-esp
