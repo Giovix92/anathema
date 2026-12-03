@@ -728,7 +728,7 @@ static void dp_vbl_tick(thread_call_param_t, thread_call_param_t)
 			if (!ok && fails++ < 5)
 				IOLog("anathema-blit: map attempt at tick %u: fb %p failed\n", n, fb);
 		}
-		if (n % 3 == 0)
+		if (0 && n % 3 == 0)
 			dp_resBlit();
 		if (n++ < 3)
 			IOLog("anathema-dp: vbl tick %u\n", n);

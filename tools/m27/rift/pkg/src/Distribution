@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>Anathema</title>
+  <welcome file="welcome.html" mime-type="text/html"/>
+  <options customize="never" require-scripts="false" hostArchitectures="x86_64"/>
+  <domains enable_localSystem="true"/>
+  <choices-outline>
+    <line choice="default"><line choice="net.summyt.anathema.hello"/></line>
+  </choices-outline>
+  <choice id="default"/>
+  <choice id="net.summyt.anathema.hello" visible="false"><pkg-ref id="net.summyt.anathema.hello"/></choice>
+  <pkg-ref id="net.summyt.anathema.hello" version="1.0" onConclusion="none">anathema.pkg</pkg-ref>
+</installer-gui-script>
