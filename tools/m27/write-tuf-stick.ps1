@@ -21,9 +21,37 @@ if ($DryRun) { 'dry run: nothing written'; return }
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) { throw 'run this from an elevated PowerShell (Run as administrator)' }
 
-# Take the stick offline so Windows lets go of its volumes, then write the raw image.
+# Removable disks can't be set offline, so lock and dismount every volume on the stick instead
+# (as Rufus does). The handles stay open until the write is done, so Windows can't remount them.
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices; using Microsoft.Win32.SafeHandles;
+public static class Vol {
+    [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
+    static extern SafeFileHandle CreateFile(string n, uint a, uint s, IntPtr sa, uint c, uint f, IntPtr t);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool DeviceIoControl(SafeFileHandle h, uint code, IntPtr i, uint il, IntPtr o, uint ol, out uint r, IntPtr ov);
+    public static SafeFileHandle LockAndDismount(string path) {
+        var h = CreateFile(path, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        if (h.IsInvalid) throw new Exception("open " + path + " failed: " + Marshal.GetLastWin32Error());
+        uint r;
+        bool locked = false;
+        for (int i = 0; i < 20 && !locked; i++) { locked = DeviceIoControl(h, 0x90018, IntPtr.Zero, 0, IntPtr.Zero, 0, out r, IntPtr.Zero); if (!locked) System.Threading.Thread.Sleep(250); }
+        if (!locked) throw new Exception("lock " + path + " failed (a program is using it?): " + Marshal.GetLastWin32Error());
+        if (!DeviceIoControl(h, 0x90020, IntPtr.Zero, 0, IntPtr.Zero, 0, out r, IntPtr.Zero))
+            throw new Exception("dismount " + path + " failed: " + Marshal.GetLastWin32Error());
+        return h;
+    }
+}
+'@
 Set-Disk -Number $d.Number -IsReadOnly $false
-Set-Disk -Number $d.Number -IsOffline $true
+$locks = @()
+foreach ($p in @(Get-Partition -DiskNumber $d.Number -ErrorAction SilentlyContinue)) {
+    foreach ($ap in @($p.AccessPaths | Where-Object { $_ -like '\\?\Volume{*' })) {
+        $vp = $ap.TrimEnd('\')
+        "locking $vp (partition $($p.PartitionNumber))"
+        $locks += [Vol]::LockAndDismount($vp)
+    }
+}
 $chunk = 4MB
 $buf = New-Object byte[] $chunk
 $src = [IO.File]::OpenRead($img)
@@ -56,7 +84,8 @@ try {
     [void]$sha2.TransformFinalBlock($buf, 0, 0)
 } finally { $rd.Close() }
 $got = [BitConverter]::ToString($sha2.Hash) -replace '-'
-Set-Disk -Number $d.Number -IsOffline $false
+foreach ($h in $locks) { $h.Close() }   # release the old volumes, then have Windows reread the new partition table
+Update-Disk -Number $d.Number -ErrorAction SilentlyContinue
 if ($got -ne $want) { throw "verify FAILED: image $want, stick $got" }
 "verified: sha256 $want"
 'done. Boot the TUF from the stick (F8 / Esc boot menu, Secure Boot off).'
