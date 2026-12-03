@@ -101,13 +101,14 @@ impl App {
 
 #[cfg(windows)]
 fn load_removable_disks() -> Vec<DiskEntry> {
-    anathema_setup::disk::list_disks()
+    anathema_setup::disk::list()
+        .unwrap_or_default()
         .into_iter()
         .filter(|d| d.selectable)
         .map(|d| DiskEntry {
             id: format!("disk{}", d.number),
-            label: d.name.clone(),
-            size_gb: d.size as f64 / 1e9,
+            label: d.model.clone(),
+            size_gb: d.bytes as f64 / 1e9,
             raw: d,
         })
         .collect()
@@ -149,8 +150,8 @@ fn run_install(disk: &DiskEntry, tx: &mpsc::Sender<InstallMsg>) -> Result<(), St
         log: &mut log,
         progress: &mut inst_prog,
     };
-    let _ = EFI;
-    anathema_setup::install::fresh_install(&disk.raw, &files, &mut ctx)
+    let esp = anathema_setup::kernel_files::esp_files(EFI, &files);
+    anathema_setup::install::fresh_install(&disk.raw, &esp, &mut ctx)
 }
 
 #[cfg(not(windows))]
