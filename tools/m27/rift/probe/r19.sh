@@ -1,0 +1,2 @@
+/bin/sleep 150
+/usr/bin/log show --last 10m --info --debug --style compact --predicate 'process == "WindowServer" AND (subsystem == "com.apple.CoreDisplay" OR composedMessage CONTAINS[c] "online" OR composedMessage CONTAINS[c] "IOPresentment" OR composedMessage CONTAINS[c] "Display 0x")' 2>&1 | /usr/bin/grep -v -E "^Timestamp|^Filtering|cursor|timing|InstallTiming" | /usr/bin/cut -c25-250 | /usr/bin/awk '!seen[$0]++' | /usr/bin/head -80

@@ -1,0 +1,2 @@
+# usage: shot.sh name
+powershell.exe -NoProfile -Command "\$c=New-Object Net.Sockets.TcpClient('127.0.0.1',4455); \$w=New-Object IO.StreamWriter(\$c.GetStream()); \$w.AutoFlush=\$true; Start-Sleep -m 300; \$w.WriteLine('screendump E:/stickcopy/m27/$1.ppm'); Start-Sleep 2; \$c.Close()" && ffmpeg -loglevel error -y -i E:/stickcopy/m27/$1.ppm -vf scale=640:-1 E:/stickcopy/m27/$1.png && echo E:/stickcopy/m27/$1.png

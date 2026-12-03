@@ -1,0 +1,12 @@
+#pragma once
+#define API_AVAILABLE(...)
+#define API_UNAVAILABLE(...)
+#define API_DEPRECATED(...)
+#define API_DEPRECATED_WITH_REPLACEMENT(...)
+#define API_AVAILABLE_BEGIN(...)
+#define API_AVAILABLE_END
+#define SPI_AVAILABLE(...)
+#define SPI_DEPRECATED(...)
+#define __API_AVAILABLE(...)
+#define __API_UNAVAILABLE(...)
+#define __API_DEPRECATED(...)
