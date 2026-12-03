@@ -9,9 +9,16 @@ on `usb-storage` behind `qemu-xhci`. The root is the BaseSystem HFS+ volume as G
 ## Where it stands
 
 - Boots to multi-user with 4 CPUs. About 130 launchd services spawn, none are refused as "non-system".
-- WindowServer runs and owns the display: a cursor shows at the top left.
-- The Aqua session (`gui/0`) exists, but no recovery UI app starts: `recoveryosd` deadlocks in ASL logging
-  (section 6).
+- WindowServer runs and owns the display.
+- **The recovery UI works in QEMU** (2026-12-03). The Language Chooser appears at about 5 minutes. A USB
+  keyboard and tablet work through the in-kernel HID drivers. One Return opens the Recovery main menu: Restore
+  from Time Machine, Reinstall macOS Tahoe, Web Browser, Disk Utility.
+  - There is no WindowServer restart and no DriverKit, unlike upstream's update 23/24.
+  - Screenshots: `tuf-language-chooser.png`, `tuf-recovery-menu.png`.
+- What it takes, on top of `m27-userspace`:
+  - the loader patches in this branch (fixes 3, 4, 8);
+  - the kc roots (fixes 5, 8);
+  - on the root: bluetoothd's plist moved out (fix 7).
 
 ## Fixes, in the order the boot hit them
 
@@ -82,7 +89,7 @@ With it, analyticsd runs and WindowServer gets through HID setup: "Successfully 
 
 No per-kext entitlement shim was needed, because of fix 4.
 
-### 6. recoveryosd deadlocks before starting the UI (open)
+### 6. recoveryosd deadlocks before starting the UI (fixed: analyticsd must run)
 
 `recoveryosd` (pid ~67) does several things, then stops logging:
 - creates the `loginwindow/67` domain;
@@ -100,8 +107,72 @@ that's expected: it's `_LimitLoadToBootMode = fvunlock`.
   _xpc_pipe_routine → mach_msg`, with no reply.
 
 `syslogd` itself is idle, its receive loop is in `mach_msg`. Every process also logs failed lookups of
-`com.apple.system.opendirectoryd.membership`, which is probably why `check_groups` logs at all. Next: find
-out why the ASL pipe gets no reply, or give libinfo a membership service.
+`com.apple.system.opendirectoryd.membership`, which is probably why `check_groups` logs at all.
+
+Cause:
+- `_asl_mt_shim_send_message` is the MessageTracer shim. It forwards over an XPC pipe to
+  `com.apple.analyticsd.messagetracer` and waits for the reply.
+- analyticsd's plist declares that service, so launchd holds the port. But analyticsd itself never ran:
+  xpcproxy exited 78. During the fix 4 work I had renamed the binary to `analyticsd.off` and never renamed it
+  back.
+- So the message sat in the queue forever.
+
+With the binary back (and fix 4, so analyticsd survives its `CoreAnalyticsUserClient` open), recoveryosd
+idles in its run loop. RecoveryOS Agent then starts `launchprogresswindow` (the Apple logo and bar) and
+Language Chooser.
+
+Lesson: on this root, a daemon that is "disabled" by renaming its binary still owns its Mach services, and
+every client of them hangs. Move the plist instead (as in fix 7).
+
+### 7. Language Chooser hangs on bluetoothd (worked around: plist moved out)
+
+`sample "Language Chooser"`: `-[NSApplication _postDidFinishNotification]` → `+[IOBluetoothHostController
+defaultController]` → `-[CBPairingAgent initWithParentManager:]` → `xpc_connection_send_message_with_reply_sync`.
+- bluetoothd runs but never answers, because there is no Bluetooth controller.
+- Upstream found the same chain (notes-windowserver update 22) and boots bluetoothd out at 75 s.
+- Here `/System/Library/LaunchDaemons/com.apple.bluetoothd.plist` is moved to `/usr/local/` on the root.
+  The lookup then fails at once ("XPC connection invalid"), and Language Chooser goes on
+  ("centralManagerDidUpdateState: Unsupported").
+- The TUF needs the same: its MediaTek Bluetooth has no macOS driver.
+
+### 8. No driver for USB keyboards and mice: matching deferred forever (new loader patch)
+
+With bluetoothd out, Language Chooser shows the "turn on your mouse" pairing screen instead
+(`support.apple.com/macsetup`; log: `setNotifyOnMouse:1`, `IOBluetoothAutomaticDeviceSetup`).
+- `ioreg`: the QEMU keyboard's and tablet's `IOUSBHostInterface@0` have no children. There's no
+  `IOHIDEventService` at all.
+- No dext ever starts either. `kernelmanagerd` runs, `kernelmanager_helper` keeps burning CPU, and no `DK:`
+  lines appear.
+
+Two things were missing:
+
+1. **The kexts.** The normal in-kernel personalities only match a boot-protocol keyboard. The generic ones live
+   in the SafeBoot codeless kexts: any class-3 interface → `IOUSBHostHIDDevice`, and
+   "HID Pointing/Consumer/System Control Driver" → `IOHIDEventDriver`. Roots added:
+   - `com.apple.driver.usb.IOUSBHostHIDDevice`
+   - `com.apple.driver.usb.IOUSBHostHIDDeviceSafeBoot`
+   - `com.apple.iokit.IOHIDEventDriver`
+   - `com.apple.iokit.IOHIDEventDriverSafeBoot`
+
+   The collection grows to 77 kexts, 58 with code.
+2. **`IOMatchDefer`.** The kernel then printed `IOUSBHostInterface(0x…): matching deferred by
+   IOUSBHostHIDDevice`.
+   - `IOService::initialize()` creates `gIOMatchDeferList` when `OSKext::iokitDaemonAvailable()`. That call is
+     inlined as `true` in this kernel.
+   - Matches with `IOMatchDefer = true` wait in the list until `iokitDaemonLaunched()` →
+     `startDeferredMatches()`.
+   - That is the same daemon report `KEXTD_BUSY_PATCHES` already works around, and it never comes.
+   - New entry in `KEXTD_BUSY_PATCHES`: NOP the store `movq %rbx, gIOMatchDeferList(%rip)` at
+     `0xffffff80009f1000` (`48 89 1d e1 0e 6f 00`). The list stays NULL, and xnu matches without deferring
+     (`matchDeferred = gIOMatchDeferList && …`).
+
+After both: `IOUSBHostHIDDevice → IOHIDInterface → IOHIDEventDriver` under the keyboard and the tablet, with
+`IOHIDEventServiceUserClient`s attached. Language Chooser shows the language list.
+
+Upstream instead got HID from the DriverKit dexts (`dk=0x8001`), which arrive late. Their Language Chooser
+had already decided there was no mouse, so they needed a WindowServer restart. The in-kernel path doesn't
+wait on kernelmanagerd at all. On the TUF it would cover a plugged-in USB keyboard or mouse; the built-in
+keyboard and touchpad (I2C/PS2 behind the EC) have no macOS driver either way.
 
 ### (old) WindowServer stack before fix 5
 
@@ -132,6 +203,10 @@ works for QEMU's `-vga std` slot.
   - reading that file back on the host with `dd`/mtools after the VM stops.
 
   The sector is FAT32 data start + cluster − 2: here 32 + 2·3151 + 62487 = 68821.
+
+  Watch out: `mcopy -o` over the buffer file **reallocates** it. It moved from cluster 62489 to 85458
+  (sector 91790), while the guest kept writing to the old, now free, clusters. Clear the buffer with a raw
+  `dd conv=notrunc` into the image instead, and check the location with `mshowfat`.
 - **WHPX gdbstub.** Attaching works, but `^C` (interrupt) resets the connection. The QEMU monitor
   (`x /Ngx <kernel va>`) reads kernel memory fine while the guest runs. That's how the AMFI table was
   read: `_amfi` = `0xffffff800295d000`, all slots → `+0x800`.
@@ -156,4 +231,15 @@ so there it prints "cpu table not needed".
    ```
    -v serial=3 debug=0x14e kt_fixed_zones=200 kt_var_heaps=6 rd=uuid boot-uuid=<p2 GUID>
    ```
-   Add `-s` for single-user.
+   Add `-s` for single-user. (`dk=0x8001` was in the runs too but isn't needed for the in-kernel HID path.)
+5. Root (BaseSystem HFS+), from a `-s` boot after `mount -uw /`:
+   ```
+   mv /System/Library/LaunchDaemons/com.apple.bluetoothd.plist /usr/local/bluetoothd.plist.off
+   ```
+   Make sure `analyticsd` is in place, not renamed (fix 6).
+6. QEMU input on explicit root ports of the xHCI controller:
+   ```
+   -device usb-kbd,bus=xhci.0,port=3 -device usb-tablet,bus=xhci.0,port=4
+   ```
+   The controller has 4 ports; port 5 is refused. `sendkey ret` on the Language Chooser opens the
+   Recovery menu about a minute later.

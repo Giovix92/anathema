@@ -54,3 +54,7 @@ com.apple.AppleGPUWrangler
 com.apple.AppleGraphicsDeviceControl
 com.apple.iokit.IOAcceleratorFamily2
 com.apple.iokit.IOSurface
+com.apple.driver.usb.IOUSBHostHIDDevice
+com.apple.driver.usb.IOUSBHostHIDDeviceSafeBoot
+com.apple.iokit.IOHIDEventDriver
+com.apple.iokit.IOHIDEventDriverSafeBoot
