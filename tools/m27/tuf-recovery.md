@@ -342,3 +342,27 @@ and turns the USB SMIs off. It prints each controller's registers before and aft
 - To see past that without serial: xstop token `T<secs>` (`tuf-esp.ps1 -Timed <secs>`) warm-resets that long
   after the kernel starts, from a prefix on the `_timer_resync_deadlines` checkpoint that compares the tsc with a
   deadline the loader writes at log area + 0x28. A hang that never panics then still leaves its log for `-Get`.
+
+### Why the stick is so slow: xHCI interrupts (2026-12-03, evening)
+
+- In the -140428 run the stick sits on XHC1 (36:00.4, 1022:161e), port PRT2. Every xHCI step there ends in a
+  timeout: the three controllers' power-on waits from 4.4 s to 14.9 s ("PM waiting on pmDriverCallout"), the first
+  Address Device command times out after 2120 ms and comes back as completion code 25 (Command Aborted), the
+  mouse on PRT1 needs 12 s to enumerate and each SCSI step takes 10-30 s. Completions sit in the event ring and are
+  only picked up when a timeout runs. The xHCI interrupt never reaches the cpu. NVMe (MSI-X, `interruptType
+  0x30000`) gets its interrupts, so this is the xHCI only.
+- `AppleUSBXHCIPCI::start` walks the PCI device's interrupt specifiers and takes the first messaged one (MSI or
+  MSI-X), falling back to the pin. Windows on this machine says every xHCI supports pin, MSI and MSI-X
+  (`DEVPKEY_PciDevice_InterruptSupport` 7) and gives each one message.
+- Its log lines ("interrupt %d type", "MSI interrupt %d") need bit 3 of the controller's debug mask; bit 30 sends
+  them through IOLog instead of os_log. `AppleUSBHostController::init` reads `<Class>-debug` for every class up the
+  hierarchy (AppleUSBCommonDebug::getDebugLoggingMaskForMetaClass), so `AppleUSBXHCIPCI-debug=0x40000008` turns
+  them on. Only about 20 sites test bit 3, all in controller start/stop, so nothing floods.
+- IOPCIFamily logs MSI enable/disable and legacy interrupt routing under `pci_log` bit 0x40. `pci_log` replaces
+  the default flags (0x80000001), so `pci_log=0x41` keeps today's lines. `pci_log_mode` bits: 1 kprintf, 2 IOLog,
+  4 os_log (the default, which already reaches the log).
+- The timed reset now first saves the first 256 config bytes of every xHCI and NVMe controller, and of the bus-0
+  bridges above them, through ports 0xcf8/0xcfc (no mapping needed, so it works from any kernel context), into
+  slots at log area + 0x7000. A lock at +0x30 lets only the first cpu dump and parks the others. The next start's
+  report.txt decodes them ("PCI config at the timed reset": command/status, pin/line, MSI and MSI-X enable, mask,
+  address, data, PM state), so working NVMe can be compared with XHC1 as macOS left them.

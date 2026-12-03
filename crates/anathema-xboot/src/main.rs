@@ -32,7 +32,7 @@ mod uefi_app {
     use anathema_xboot::macho::find_symbols;
     use anathema_xboot::report::{
         after_call_tramp, checkpoint_site, checkpoint_tramp, prologue_len, reset_tramp, sanitize, tail_lines, CHECKPOINTS, HDR_COUNTS, HDR_HOOKED,
-        HDR_DEADLINE, HDR_RING, HDR_SEQ, HDR_TRAMPS, timed_reset_prefix, TIMED_RESET_CHECKPOINT, MAX_CHECKPOINTS, RESET_HOOKS, RING_LEN,
+        HDR_DEADLINE, HDR_CFG_DUMP, CFG_SLOTS, CFG_SLOT_LEN, cfg_addr, describe_cfg_dump, HDR_RING, HDR_SEQ, HDR_TRAMPS, timed_reset_prefix, TIMED_RESET_CHECKPOINT, MAX_CHECKPOINTS, RESET_HOOKS, RING_LEN,
     };
     use core::fmt::Write;
     use anathema_xboot::patches::{
@@ -203,6 +203,56 @@ mod uefi_app {
 
     /// Takes every xHCI controller from the firmware (USB Legacy Support handoff, SMIs off), like OpenCore's
     /// ReleaseUsbOwnership. Returns one line per controller for the screen and boot.log.
+    /// cf8 addresses of the xhci and nvme controllers (segment 0) and of the bus-0 bridges above them, at most
+    /// CFG_SLOTS: what the timed reset dumps, to compare a controller that gets its interrupts with one that does not.
+    fn cfg_dump_targets() -> Vec<u32> {
+        use anathema_xboot::xhci::*;
+        let mut windows = Vec::new();
+        for at in xsdt_tables() {
+            let t = unsafe { acpi_table(at) };
+            if t.len() >= 4 && &t[..4] == b"MCFG" {
+                windows = parse_mcfg(t);
+            }
+        }
+        let r32 = |a: u64| unsafe { core::ptr::read_volatile(a as *const u32) };
+        let (mut xhcis, mut nvmes, mut bridges) = (Vec::new(), Vec::new(), Vec::new());
+        for w in windows.iter().filter(|w| w.segment == 0) {
+            for bus in w.bus_start..=w.bus_end {
+                for dev in 0..32u8 {
+                    for func in 0..8u8 {
+                        let cfg = w.base + ecam_offset(bus, dev, func);
+                        let id = r32(cfg);
+                        if id & 0xffff == 0xffff {
+                            if func == 0 {
+                                break;
+                            }
+                            continue;
+                        }
+                        let ht = (r32(cfg + 0xc) >> 16) & 0xff;
+                        let class = r32(cfg + 8) >> 8;
+                        if class == XHCI_CLASS {
+                            xhcis.push((bus, dev, func));
+                        } else if class == 0x01_08_02 {
+                            nvmes.push((bus, dev, func));
+                        } else if bus == w.bus_start && ht & 0x7f == 1 {
+                            bridges.push((bus, dev, func, (r32(cfg + 0x18) >> 8) & 0xff));
+                        }
+                        if func == 0 && ht & 0x80 == 0 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        xhcis.extend(nvmes);
+        let mut out: Vec<u32> = xhcis.iter().map(|d| cfg_addr(d.0, d.1, d.2)).collect();
+        for b in bridges.iter().filter(|b| xhcis.iter().any(|d| d.0 as u32 == b.3)) {
+            out.push(cfg_addr(b.0, b.1, b.2));
+        }
+        out.truncate(CFG_SLOTS);
+        out
+    }
+
     fn release_xhci_ownership() -> String {
         use anathema_xboot::xhci::*;
         let mut out = String::new();
@@ -582,6 +632,7 @@ mod uefi_app {
     /// reset hook id and checkpoint counters, and the three text buffers.
     struct PrevRun {
         hdr: Vec<u8>,
+        cfg: Vec<u8>,
         msgbuf: Vec<u8>,
         panic: Vec<u8>,
         kprintf: Vec<u8>,
@@ -704,6 +755,10 @@ mod uefi_app {
         }
         // only the kernel's own text can carry machine identifiers; the lines above are the loader's
         let text = |b: &[u8]| sanitize(&String::from_utf8_lossy(b));
+        let cfg = describe_cfg_dump(&prev.cfg);
+        if !cfg.is_empty() {
+            let _ = writeln!(r, "\n## PCI config at the timed reset\n```\n{}```", cfg);
+        }
         let _ = writeln!(r, "\n## Panic text\n```\n{}\n```", text(&prev.panic).trim_end());
         let _ = writeln!(r, "\n## kprintf, last 80 lines\n```\n{}\n```", tail_lines(&text(&prev.kprintf), 80).trim_end());
         let _ = writeln!(r, "\n## Kernel log, last 80 lines\n```\n{}\n```", tail_lines(&text(&prev.msgbuf), 80).trim_end());
@@ -722,6 +777,7 @@ mod uefi_app {
             let oldest = if count > LOG_SERIAL_LEN { (count % LOG_SERIAL_LEN) as usize } else { 0 };
             Some(PrevRun {
                 hdr: bytes(LOG_AREA_PA, HDR_TRAMPS).to_vec(),
+                cfg: bytes(LOG_AREA_PA + HDR_CFG_DUMP, CFG_SLOTS as u64 * CFG_SLOT_LEN).to_vec(),
                 // shortcut: msgbuf read as not wrapped (512 KB ring, a boot writes far less), upgrade if logs get longer
                 msgbuf: ring_text(bytes(LOG_AREA_PA + LOG_HDR_LEN, LOG_RING_LEN), 0),
                 panic: ring_text(bytes(LOG_AREA_PA + LOG_HDR_LEN + LOG_RING_LEN, LOG_PANIC_LEN), 0),
@@ -933,6 +989,8 @@ mod uefi_app {
         let mut tramps: Vec<u8> = Vec::new();
         let mut cp_sites: Vec<(usize, u64, Vec<u8>, Vec<u8>)> = Vec::new();
         let mut timed_placed = false;
+        // devices whose config space the timed reset saves: the xhci and nvme controllers and their bus-0 bridges
+        let cfg_targets = if report_mode && timed_secs != 0 { cfg_dump_targets() } else { Vec::new() };
         if report_mode {
             let mut hooks: Vec<(u64, u8)> = Vec::new();
             for (name, va) in RESET_HOOKS.iter().zip(find_symbols(&kernel_file, RESET_HOOKS)) {
@@ -960,9 +1018,9 @@ mod uefi_app {
                 };
                 let tramp_pa = LOG_AREA_PA + HDR_TRAMPS + tramps.len() as u64;
                 let timed = timed_secs != 0 && !timed_placed && CHECKPOINTS[i] == TIMED_RESET_CHECKPOINT;
-                let mut t = if timed { timed_reset_prefix(tramp_pa, timed_id, LOG_AREA_PA) } else { Vec::new() };
+                let mut t = if timed { timed_reset_prefix(tramp_pa, timed_id, LOG_AREA_PA, &cfg_targets) } else { Vec::new() };
                 t.extend(checkpoint_tramp(tramp_pa + t.len() as u64, pa, &code[..len], (i + 1) as u8, LOG_AREA_PA));
-                if HDR_TRAMPS + (tramps.len() + t.len()) as u64 > LOG_HDR_LEN {
+                if HDR_TRAMPS + (tramps.len() + t.len()) as u64 > HDR_CFG_DUMP {
                     cp_status[i] = "no room left for its trampoline";
                     continue;
                 }
@@ -974,7 +1032,12 @@ mod uefi_app {
             println!("report mode: {} checkpoints, {} panic reset hooks", cp_sites.len(), report_hook_names.len());
             if timed_secs != 0 {
                 match timed_placed {
-                    true => println!("stop: T warm reset {} s after the kernel starts (on {})", timed_secs, TIMED_RESET_CHECKPOINT),
+                    true => println!(
+                        "stop: T warm reset {} s after the kernel starts (on {}), saving the pci config of {} devices first",
+                        timed_secs,
+                        TIMED_RESET_CHECKPOINT,
+                        cfg_targets.len()
+                    ),
                     false => println!("stop: T not placed ({} is not hooked)", TIMED_RESET_CHECKPOINT),
                 }
             }
@@ -987,7 +1050,7 @@ mod uefi_app {
             let tramp_pa = LOG_AREA_PA + HDR_TRAMPS + tramps.len() as u64;
             let t = call.and_then(|c| after_call_tramp(tramp_pa, pa, &c, (idx + 1) as u8, LOG_AREA_PA));
             match t {
-                Some(t) if idx < MAX_CHECKPOINTS && HDR_TRAMPS + (tramps.len() + t.len()) as u64 <= LOG_HDR_LEN => {
+                Some(t) if idx < MAX_CHECKPOINTS && HDR_TRAMPS + (tramps.len() + t.len()) as u64 <= HDR_CFG_DUMP => {
                     tramps.extend(t);
                     cp_sites.push((idx, pa, call.unwrap().to_vec(), checkpoint_site(pa, 5, tramp_pa)));
                     extra_names.push(alloc::format!("after the call at kernel pa {:#x}", pa));
@@ -1013,7 +1076,7 @@ mod uefi_app {
         for (j, &(pa, _)) in stops.iter().filter(|s| s.1 == b'R').enumerate() {
             let tramp_pa = LOG_AREA_PA + HDR_TRAMPS + tramps.len() as u64;
             let t = reset_tramp(tramp_pa, (j + 1) as u8, LOG_AREA_PA);
-            if HDR_TRAMPS + (tramps.len() + t.len()) as u64 > LOG_HDR_LEN {
+            if HDR_TRAMPS + (tramps.len() + t.len()) as u64 > HDR_CFG_DUMP {
                 println!("stop: no room for reset hook {}", j + 1);
                 continue;
             }

@@ -118,19 +118,91 @@ fn timed_reset_prefix_checks_the_deadline_then_resets() {
     use anathema_xboot::report::{timed_reset_prefix, CHECKPOINTS, HDR_DEADLINE, TIMED_RESET_CHECKPOINT};
     assert!(CHECKPOINTS.contains(&TIMED_RESET_CHECKPOINT));
     let (area, tramp, id) = (0x300_0000u64, 0x300_0900u64, 7u8);
-    let c = timed_reset_prefix(tramp, id, area);
+    let c = timed_reset_prefix(tramp, id, area, &[]);
     // push rax; push rdx; rdtsc; shl rdx, 32; or rax, rdx; cmp rax, [rip+d]
     assert_eq!(&c[..14], &[0x50, 0x52, 0x0f, 0x31, 0x48, 0xc1, 0xe2, 0x20, 0x48, 0x09, 0xd0, 0x48, 0x3b, 0x05]);
     let d = i32::from_le_bytes(c[14..18].try_into().unwrap()) as i64;
     assert_eq!((tramp as i64 + 18 + d) as u64, area + HDR_DEADLINE);
     assert_eq!(&c[18..20], &[0x5a, 0x58]); // pop rdx; pop rax
-    assert_eq!(c[20], 0x72); // jb over the reset, to the end of the prefix
-    assert_eq!(22 + c[21] as usize, c.len());
-    // the reset itself: mov byte [rip+marker], id with the marker at area + 16
-    let r = &c[22..];
+    assert_eq!(&c[20..22], &[0x0f, 0x82]); // jb rel32 over the reset, to the end of the prefix
+    assert_eq!(26 + u32::from_le_bytes(c[22..26].try_into().unwrap()) as usize, c.len());
+    // no dump targets: the reset itself, mov byte [rip+marker], id with the marker at area + 16
+    let r = &c[26..];
     assert_eq!(&r[..2], &[0xc6, 0x05]);
     let m = i32::from_le_bytes(r[2..6].try_into().unwrap()) as i64;
-    assert_eq!((tramp as i64 + 22 + 7 + m) as u64, area + 16);
+    assert_eq!((tramp as i64 + 26 + 7 + m) as u64, area + 16);
     assert_eq!(r[6], id);
     assert_eq!(&r[r.len() - 2..], &[0xeb, 0xfe]);
+}
+
+#[test]
+fn timed_reset_dumps_config_space_before_resetting() {
+    use anathema_xboot::report::*;
+    let (area, tramp) = (0x300_0000u64, 0x300_0900u64);
+    let targets = [cfg_addr(0x36, 0, 4), cfg_addr(0, 8, 1)];
+    assert_eq!(targets, [0x8036_0400, 0x8000_4100]);
+    let c = timed_reset_prefix(tramp, 3, area, &targets);
+    let body = 26;
+    let dump = cfg_dump_code(tramp + body as u64, area, &targets);
+    assert_eq!(&c[body..body + dump.len()], &dump[..]);
+    // cli; lock bts dword [rip+lock], 0; the lock at area + HDR_CFG_LOCK
+    assert_eq!(&dump[..5], &[0xfa, 0xf0, 0x0f, 0xba, 0x2d]);
+    let l = i32::from_le_bytes(dump[5..9].try_into().unwrap()) as i64;
+    assert_eq!((tramp as i64 + body as i64 + 10 + l) as u64, area + HDR_CFG_LOCK);
+    assert_eq!(&dump[9..16], &[0x00, 0x73, 0x04, 0xfa, 0xf4, 0xeb, 0xfd]);
+    // per target: a 38-byte loop over the 64 dwords, then the slot's address word
+    assert_eq!(dump.len(), 16 + 2 * 50);
+    for (k, &a) in targets.iter().enumerate() {
+        let o = 16 + k * 50;
+        let at = tramp + (body + o) as u64;
+        let slot = area + HDR_CFG_DUMP + k as u64 * CFG_SLOT_LEN;
+        assert_eq!(&dump[o..o + 3], &[0x31, 0xc9, 0xb8]);
+        assert_eq!(u32::from_le_bytes(dump[o + 3..o + 7].try_into().unwrap()), a);
+        assert_eq!(&dump[o + 7..o + 19], &[0x09, 0xc8, 0x66, 0xba, 0xf8, 0x0c, 0xef, 0x66, 0xba, 0xfc, 0x0c, 0xed]);
+        assert_eq!(&dump[o + 19..o + 22], &[0x48, 0x8d, 0x15]);
+        let lea = i32::from_le_bytes(dump[o + 22..o + 26].try_into().unwrap()) as i64;
+        assert_eq!((at as i64 + 26 + lea) as u64, slot + 4);
+        assert_eq!(&dump[o + 26..o + 40], &[0x89, 0x04, 0x0a, 0x83, 0xc1, 0x04, 0x81, 0xf9, 0x00, 0x01, 0x00, 0x00, 0x72, 0xda]);
+        assert_eq!(&dump[o + 40..o + 42], &[0xc7, 0x05]);
+        let st = i32::from_le_bytes(dump[o + 42..o + 46].try_into().unwrap()) as i64;
+        assert_eq!((at as i64 + 50 + st) as u64, slot);
+        assert_eq!(u32::from_le_bytes(dump[o + 46..o + 50].try_into().unwrap()), a);
+    }
+    // the reset follows the dump; the slots stay clear of the header's other users
+    assert_eq!(&c[body + dump.len()..body + dump.len() + 2], &[0xc6, 0x05]);
+    assert!(HDR_CFG_DUMP + CFG_SLOTS as u64 * CFG_SLOT_LEN <= anathema_xboot::patches::LOG_HDR_LEN);
+}
+
+#[test]
+fn config_dump_reads_back_msi_and_msix_state() {
+    use anathema_xboot::report::*;
+    let mut slots = vec![0u8; CFG_SLOTS * CFG_SLOT_LEN as usize];
+    let mut put = |k: usize, a: u32, cfg: &[(usize, u32)]| {
+        let s = k * CFG_SLOT_LEN as usize;
+        slots[s..s + 4].copy_from_slice(&a.to_le_bytes());
+        for &(o, v) in cfg {
+            slots[s + 4 + o..s + 8 + o].copy_from_slice(&v.to_le_bytes());
+        }
+    };
+    // an xhci with pm at 0x50, msi (64-bit) at 0xa0 left off, msi-x at 0xc0 on with one vector
+    put(0, cfg_addr(0x36, 0, 4), &[
+        (0x00, 0x161e_1022), (0x04, 0x0010_0406), (0x08, 0x0c03_3000), (0x34, 0x50), (0x3c, 0x0000_01ff),
+        (0x50, 0x0003_a001), (0x54, 0x0000_0000),
+        (0xa0, 0x0086_c005), (0xa4, 0xfee0_0000), (0xa8, 0), (0xac, 0x0041),
+        (0xc0, 0xc007_0011), (0xc4, 0x000f_e000), (0xc8, 0x000f_f000),
+    ]);
+    // slot 2 holds a bridge; slot 1 was never written
+    put(2, cfg_addr(0, 8, 1), &[(0x00, 0x14b9_1022), (0x04, 0x0010_0007), (0x08, 0x0604_0000)]);
+    let t = describe_cfg_dump(&slots);
+    let first = t.lines().next().unwrap();
+    assert!(first.starts_with("36:00.4 1022:161e class 0c0330: command 0x0406 status 0x0010, pin 1 line 255 (intx disabled)"), "{}", first);
+    assert!(first.contains("; pm@0x50 D0"), "{}", first);
+    assert!(first.contains("; msi@0xa0 off ctl 0x0086 addr 0xfee00000 data 0x0041"), "{}", first);
+    assert!(first.contains("; msi-x@0xc0 on function-masked ctl 0xc007 (8 vectors, table bar 0 +0xfe000, pba bar 0 +0xff000)"), "{}", first);
+    assert!(t.contains("
+  00: 161e1022 00100406 0c033000 00000000
+"), "{}", t);
+    assert!(t.contains("00:08.1 1022:14b9 class 060400: command 0x0007 status 0x0010, pin 0 line 0
+"), "{}", t);
+    assert_eq!(t.lines().count(), 2 * 17);
 }

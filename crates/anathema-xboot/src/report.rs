@@ -318,17 +318,163 @@ pub fn tail_lines(text: &str, n: usize) -> &str {
 /// The checkpoint the timed reset rides on: it runs on every timer interrupt, on every cpu.
 pub const TIMED_RESET_CHECKPOINT: &str = "_timer_resync_deadlines";
 
-pub fn timed_reset_prefix(tramp_pa: u64, id: u8, area_pa: u64) -> Vec<u8> {
+/// When the deadline passes, the dump code first copies the first 256 config bytes of each `dump` target (cf8
+/// addresses from `cfg_addr`) into the slots at area + HDR_CFG_DUMP, so the next boot sees the live interrupt setup.
+pub fn timed_reset_prefix(tramp_pa: u64, id: u8, area_pa: u64, dump: &[u32]) -> Vec<u8> {
     let mut c: Vec<u8> = alloc::vec![0x50, 0x52, 0x0f, 0x31]; // push rax; push rdx; rdtsc
     c.extend([0x48, 0xc1, 0xe2, 0x20, 0x48, 0x09, 0xd0]); // shl rdx, 32; or rax, rdx
     c.extend([0x48, 0x3b, 0x05]); // cmp rax, [rip+deadline]
     let r = rel32(tramp_pa + c.len() as u64 + 4, area_pa + HDR_DEADLINE);
     c.extend(r);
     c.extend([0x5a, 0x58]); // pop rdx; pop rax (flags survive)
-    let reset = reset_tramp(tramp_pa + c.len() as u64 + 2, id, area_pa);
-    c.extend([0x72, reset.len() as u8]); // jb past the reset
-    c.extend(reset);
+    let body_pa = tramp_pa + c.len() as u64 + 6;
+    let mut body = cfg_dump_code(body_pa, area_pa, dump);
+    body.extend(reset_tramp(body_pa + body.len() as u64, id, area_pa));
+    c.extend([0x0f, 0x82]); // jb rel32 past the dump and the reset
+    c.extend((body.len() as u32).to_le_bytes());
+    c.extend(body);
     c
+}
+
+pub const HDR_CFG_LOCK: u64 = 0x30; // u32: bit 0 taken by the first cpu that runs the timed reset
+pub const HDR_CFG_DUMP: u64 = 0x7000; // config dump slots; trampolines must end below this
+pub const CFG_SLOT_LEN: u64 = 0x104; // u32 cf8 address (written last, 0 = slot unused) + 256 config bytes
+pub const CFG_SLOTS: usize = 12;
+
+/// Address for config mechanism 1 (ports 0xcf8/0xcfc), register 0.
+pub fn cfg_addr(bus: u8, dev: u8, func: u8) -> u32 {
+    0x8000_0000 | (bus as u32) << 16 | (dev as u32 & 0x1f) << 11 | (func as u32 & 7) << 8
+}
+
+/// Code at `code_pa` that copies the first 256 config bytes of each target into its slot through ports 0xcf8/0xcfc
+/// (no memory mapping needed). Only the first cpu gets past the lock; any other parks with interrupts off.
+/// Clobbers rax, rcx and rdx, so it only goes in front of a reset.
+pub fn cfg_dump_code(code_pa: u64, area_pa: u64, dump: &[u32]) -> Vec<u8> {
+    let mut c: Vec<u8> = Vec::new();
+    if dump.is_empty() {
+        return c;
+    }
+    c.push(0xfa); // cli
+    c.extend([0xf0, 0x0f, 0xba, 0x2d]); // lock bts dword [rip+lock], 0
+    c.extend(rel32(code_pa + c.len() as u64 + 5, area_pa + HDR_CFG_LOCK));
+    c.push(0x00);
+    c.extend([0x73, 0x04, 0xfa, 0xf4, 0xeb, 0xfd]); // jnc +4; cli; hlt; jmp back to the hlt
+    for (k, &a) in dump.iter().take(CFG_SLOTS).enumerate() {
+        let slot = area_pa + HDR_CFG_DUMP + k as u64 * CFG_SLOT_LEN;
+        c.extend([0x31, 0xc9]); // xor ecx, ecx
+        let top = c.len();
+        c.push(0xb8); // mov eax, addr
+        c.extend(a.to_le_bytes());
+        c.extend([0x09, 0xc8]); // or eax, ecx
+        c.extend([0x66, 0xba, 0xf8, 0x0c, 0xef]); // mov dx, 0xcf8; out dx, eax
+        c.extend([0x66, 0xba, 0xfc, 0x0c, 0xed]); // mov dx, 0xcfc; in eax, dx
+        c.extend([0x48, 0x8d, 0x15]); // lea rdx, [rip+slot+4]
+        c.extend(rel32(code_pa + c.len() as u64 + 4, slot + 4));
+        c.extend([0x89, 0x04, 0x0a]); // mov [rdx+rcx], eax
+        c.extend([0x83, 0xc1, 0x04]); // add ecx, 4
+        c.extend([0x81, 0xf9, 0x00, 0x01, 0x00, 0x00]); // cmp ecx, 256
+        let back = top as i64 - (c.len() as i64 + 2);
+        c.extend([0x72, back as i8 as u8]); // jb top
+        c.extend([0xc7, 0x05]); // mov dword [rip+slot], addr
+        c.extend(rel32(code_pa + c.len() as u64 + 8, slot));
+        c.extend(a.to_le_bytes());
+    }
+    c
+}
+
+/// Readable form of the config dump slots (area + HDR_CFG_DUMP, CFG_SLOTS * CFG_SLOT_LEN bytes): per device its
+/// ids, command and status, interrupt pin and line, the MSI and MSI-X capability state, then the raw dwords.
+pub fn describe_cfg_dump(slots: &[u8]) -> String {
+    use core::fmt::Write;
+    let mut out = String::new();
+    for k in 0..CFG_SLOTS {
+        let s = k * CFG_SLOT_LEN as usize;
+        let Some(slot) = slots.get(s..s + CFG_SLOT_LEN as usize) else { break };
+        let a = u32::from_le_bytes(slot[..4].try_into().unwrap());
+        if a == 0 {
+            continue;
+        }
+        let cfg = &slot[4..];
+        let d = |o: usize| cfg.get(o..o + 4).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()));
+        let w = |o: usize| cfg.get(o..o + 2).map_or(0, |b| u16::from_le_bytes(b.try_into().unwrap()));
+        let _ = write!(
+            out,
+            "{:02x}:{:02x}.{} {:04x}:{:04x} class {:06x}: command {:#06x} status {:#06x}, pin {} line {}",
+            a >> 16 & 0xff,
+            a >> 11 & 0x1f,
+            a >> 8 & 7,
+            d(0) & 0xffff,
+            d(0) >> 16,
+            d(8) >> 8,
+            w(4),
+            w(6),
+            cfg[0x3d],
+            cfg[0x3c]
+        );
+        if w(4) & 0x400 != 0 {
+            out.push_str(" (intx disabled)");
+        }
+        if w(6) & 0x8 != 0 {
+            out.push_str(" (intx pending)");
+        }
+        let mut p = cfg[0x34] as usize & 0xfc;
+        let mut seen = 0;
+        while p >= 0x40 && seen < 48 {
+            seen += 1;
+            let (id, next, ctl) = (cfg[p], cfg[p + 1] as usize & 0xfc, w(p + 2));
+            match id {
+                0x05 => {
+                    let wide = ctl & 0x80 != 0;
+                    let data = if wide { w(p + 12) } else { w(p + 8) };
+                    let hi = if wide { d(p + 8) } else { 0 };
+                    let _ = write!(
+                        out,
+                        "; msi@{:#x} {} ctl {:#06x} addr {:#x} data {:#06x}",
+                        p,
+                        if ctl & 1 != 0 { "on" } else { "off" },
+                        ctl,
+                        (hi as u64) << 32 | d(p + 4) as u64,
+                        data
+                    );
+                    if ctl & 0x100 != 0 {
+                        let _ = write!(out, " mask {:#x} pending {:#x}", d(p + if wide { 16 } else { 12 }), d(p + if wide { 20 } else { 16 }));
+                    }
+                }
+                0x11 => {
+                    let _ = write!(
+                        out,
+                        "; msi-x@{:#x} {}{} ctl {:#06x} ({} vectors, table bar {} +{:#x}, pba bar {} +{:#x})",
+                        p,
+                        if ctl & 0x8000 != 0 { "on" } else { "off" },
+                        if ctl & 0x4000 != 0 { " function-masked" } else { "" },
+                        ctl,
+                        (ctl & 0x7ff) + 1,
+                        d(p + 4) & 7,
+                        d(p + 4) & !7,
+                        d(p + 8) & 7,
+                        d(p + 8) & !7
+                    );
+                }
+                0x01 => {
+                    let _ = write!(out, "; pm@{:#x} D{}", p, w(p + 4) & 3);
+                }
+                _ => {}
+            }
+            if next == 0 || next == p {
+                break;
+            }
+            p = next;
+        }
+        out.push('\n');
+        for row in 0..16 {
+            let _ = write!(out, "  {:02x}:", row * 16);
+            for j in 0..4 {
+                let _ = write!(out, " {:08x}", d(row * 16 + j * 4));
+            }
+            out.push('\n');
+        }
+    }
+    out
 }
 
 /// Reset routine for hook `id` (1-based), reached by a 5-byte `jmp` at the hooked function so even tiny functions keep
