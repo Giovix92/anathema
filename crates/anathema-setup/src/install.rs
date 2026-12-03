@@ -1,5 +1,5 @@
 use crate::disk::{self, Disk, NewPart, Part};
-use anathema_setup::{fat32, kernel_files};
+use crate::{fat32, kernel_files};
 use std::{
     fs,
     io::{Seek, SeekFrom, Write},

@@ -234,7 +234,7 @@ fn apply_style(ctx: &egui::Context) {
     v.extreme_bg_color = Color32::from_rgb(6, 6, 7);
     v.override_text_color = Some(TEXT);
     v.widgets.noninteractive.bg_fill = PANEL;
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(40, 38, 38));
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(40, 38, 38));
     v.widgets.inactive.bg_fill = PANEL_HI;
     v.widgets.inactive.weak_bg_fill = PANEL_HI;
     v.widgets.hovered.bg_fill = Color32::from_rgb(60, 30, 20);
@@ -242,7 +242,7 @@ fn apply_style(ctx: &egui::Context) {
     v.widgets.active.bg_fill = EMBER_DIM;
     v.widgets.active.weak_bg_fill = EMBER_DIM;
     v.selection.bg_fill = EMBER;
-    v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
+    v.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
     style.spacing.item_spacing = egui::vec2(10.0, 10.0);
     style.spacing.button_padding = egui::vec2(18.0, 8.0);
     ctx.set_style(style);
@@ -269,9 +269,9 @@ fn heading(ui: &mut egui::Ui, title: &str, sub: &str) {
 
 fn card(ui: &mut egui::Ui, selected: bool, add: impl FnOnce(&mut egui::Ui)) -> egui::Response {
     let stroke = if selected {
-        Stroke::new(1.5, EMBER)
+        Stroke::new(1.5_f32, EMBER)
     } else {
-        Stroke::new(1.0, Color32::from_rgb(40, 38, 38))
+        Stroke::new(1.0_f32, Color32::from_rgb(40, 38, 38))
     };
     let fill = if selected { PANEL_HI } else { PANEL };
     egui::Frame::new()

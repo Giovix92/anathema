@@ -321,6 +321,17 @@ pub const WORK_INTERVAL_PATCHES: &[Patch] = &[Patch {
     why: "work_interval_ctl: allow creating work intervals without the PRIV_WORK_INTERVAL grant (no amfi to grant it)",
 }];
 
+// always applied: necp drops socket traffic on interfaces it treats as management interfaces unless the
+// process holds the management entitlement. with the amfi stand-in no process holds it, so every send fails with
+// EHOSTUNREACH (ping, curl) and nothing reaches the NIC. necp_drop_management_level starts at 3 in __DATA;
+// 0 turns the drop off, the same as `sysctl net.necp.drop_management_level=0`.
+pub const NECP_PATCHES: &[Patch] = &[Patch {
+    va: 0xffff_ff80_00e8_abf0,
+    expect: &[0x03, 0x00, 0x00, 0x00],
+    replace: &[0x00, 0x00, 0x00, 0x00],
+    why: "necp_drop_management_level: 0, so programs without the management entitlement can use the network",
+}];
+
 // always applied: the stock macOS 27 x86_64 kernel runs its early memory reservations before
 // virtual_space_start/end are set (they stay 0), so the first reserved range is mapped at address 0.
 // the stub asks pmap_virtual_space() for the real range first, then continues into the original code.

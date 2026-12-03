@@ -2,7 +2,7 @@
 M=/usr/local/anathema-payload
 n=0
 while [ $n -lt 60 ]; do
-	for d in /dev/disk0s2 /dev/disk0s1 /dev/disk0s3 /dev/disk1s1 /dev/disk2s2 /dev/disk2s1 /dev/disk2s3 /dev/disk3s2 /dev/disk3s1 /dev/disk3s3; do
+	for d in /dev/disk[0-9]*s[0-9]*; do
 		[ -e $d ] || continue
 		/sbin/mount_hfs -o ro $d $M 2>/dev/null
 		[ -e $M/.anathema-payload ] && exit 0

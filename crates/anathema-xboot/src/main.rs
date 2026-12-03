@@ -34,7 +34,7 @@ mod uefi_app {
         patch_tsc_ratio_site, prepare_commpage_enter_blob, prepare_loadkexts_blob,
         relocate_marker_cave, Patch, PatchOutcome, AMD_BACK_PA, AMD_CAVE_PA, AMD_PATCHES,
         AMD_SITE_PA, CP2_PA, CPUID_FAMILY_PA, CPUID_MODEL_PA, CPUID_STEPPING_PA, CP_INIT_PA,
-        CP_PA, CP_TEXT_INIT_PA, EARLY_VM_PATCHES, FIXED_LOCATOR_PA, AMFI_STANDIN_PATCHES, KEXTD_BUSY_PATCHES, LOAD_INIT_PA, LOG_PA,
+        CP_PA, CP_TEXT_INIT_PA, EARLY_VM_PATCHES, FIXED_LOCATOR_PA, AMFI_STANDIN_PATCHES, KEXTD_BUSY_PATCHES, LOAD_INIT_PA, NECP_PATCHES, LOG_PA,
         MARKER_MAGIC, NOKEXT_PATCHES, TSC_RATIO_SITE_PA, VM_MAP_EXEC_PA, WORK_INTERVAL_PATCHES,
     };
     use core::arch::asm;
@@ -701,7 +701,7 @@ mod uefi_app {
             asm!("mov {}, cr3", out(reg) cr3, options(nomem, nostack));
             asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack));
             hw.push_str(&alloc::format!("cr0 {:#x} cr3 {:#x} cr4 {:#x}\n", cr0, cr3, cr4));
-            for (n, m) in [
+            let msrs = [
                 ("APIC_BASE", 0x1bu32),
                 ("EFER", 0xc000_0080),
                 ("PAT", 0x277),
@@ -709,7 +709,8 @@ mod uefi_app {
                 ("SYSCFG", 0xc001_0010),
                 ("HWCR", 0xc001_0015),
                 ("TSC_AUX", 0xc000_0103),
-            ] {
+            ];
+            for &(n, m) in &msrs[..if is_amd { msrs.len() } else { 4 }] {
                 hw.push_str(&alloc::format!("msr {} = {:#x}\n", n, rdm(m)));
             }
             for (l, s) in [
@@ -807,10 +808,11 @@ mod uefi_app {
                 install_markers(&mark_blob);
             }
             let empty: &[Patch] = &[];
-            let lists: [&[Patch]; 6] = [
+            let lists: [&[Patch]; 7] = [
                 EARLY_VM_PATCHES,
                 AMFI_STANDIN_PATCHES,
                 KEXTD_BUSY_PATCHES,
+                NECP_PATCHES,
                 WORK_INTERVAL_PATCHES,
                 if have_kext { empty } else { NOKEXT_PATCHES },
                 if want_amd_patch { AMD_PATCHES } else { empty },

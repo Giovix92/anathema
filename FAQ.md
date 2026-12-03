@@ -117,7 +117,7 @@ Anathema contains no Apple code, firmware or images. Apple's license for macOS s
 
 ### What is the license?
 
-MIT, with one exception: `crates/anathema-rt/src/aesdev.rs` follows the behaviour of a file from QEMU, which is GPL-2.0-or-later, so that file should be treated as GPL-2.0-or-later. Add-ons such as the NullMoth NVIDIA driver keep their own licenses. See the README's "Credits and license" section.
+MIT. Add-ons such as the NullMoth NVIDIA driver keep their own licenses. See the README's "Credits and license" section.
 
 ## Helping
 

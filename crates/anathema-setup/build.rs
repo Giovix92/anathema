@@ -45,9 +45,16 @@ fn main() {
             fs::copy(&image, out.join("anathema.efi"))
                 .unwrap_or_else(|error| panic!("cannot read {IMAGE} {}: {error}", image.display()));
         }
-        // the setup exe must carry the loader; elsewhere only the library and anathema-esp
-        // (which takes --efi) are built, so an empty placeholder is enough
-        None if windows => panic!("set {IMAGE} to the anathema-xboot .efi to embed"),
-        None => fs::write(out.join("anathema.efi"), []).expect("write the placeholder loader"),
+        // the release setup exe must carry the loader; debug/test builds and non-Windows
+        // targets (where only the library and anathema-esp are built) can use an empty placeholder
+        None if windows && env::var("PROFILE").as_deref() == Ok("release") => {
+            panic!("set {IMAGE} to the anathema-xboot .efi to embed")
+        }
+        None => {
+            if windows {
+                println!("cargo:warning={IMAGE} not set; embedding placeholder loader");
+            }
+            fs::write(out.join("anathema.efi"), []).expect("write the placeholder loader");
+        }
     }
 }

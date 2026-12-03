@@ -3,9 +3,7 @@
 #[cfg(windows)]
 mod app;
 #[cfg(windows)]
-mod disk;
-#[cfg(windows)]
-mod install;
+pub use anathema_setup::{disk, install};
 #[cfg(windows)]
 mod logo;
 

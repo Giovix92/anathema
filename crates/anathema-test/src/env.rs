@@ -20,6 +20,8 @@ pub struct HostInfo {
     pub uefi_target_installed: bool,
     pub qemu_path: Option<PathBuf>,
     pub qemu_version: Option<String>,
+    pub qemu_img_path: Option<PathBuf>,
+    pub qemu_img_version: Option<String>,
     pub firmware: Option<FirmwarePair>,
 }
 
@@ -59,37 +61,57 @@ pub fn default_cache_dir() -> PathBuf {
 
 /// Locate `qemu-system-x86_64` from an explicit path, `PATH`, or common platform install locations.
 pub fn find_qemu(explicit: Option<&Path>) -> Option<PathBuf> {
+    find_qemu_tool(explicit, "qemu-system-x86_64", None)
+}
+
+/// Locate `qemu-img` from an explicit path, sibling of `qemu-system-x86_64`, `PATH`, or common locations.
+pub fn find_qemu_img(explicit: Option<&Path>, qemu_path: Option<&Path>) -> Option<PathBuf> {
+    find_qemu_tool(explicit, "qemu-img", qemu_path)
+}
+
+fn find_qemu_tool(explicit: Option<&Path>, base_name: &str, sibling_of: Option<&Path>) -> Option<PathBuf> {
     if let Some(p) = explicit {
         return p.is_file().then(|| p.to_path_buf());
     }
-    let exe = if cfg!(windows) { "qemu-system-x86_64.exe" } else { "qemu-system-x86_64" };
-    if let Some(found) = find_on_path(exe) {
+    let exe = if cfg!(windows) {
+        format!("{base_name}.exe")
+    } else {
+        base_name.to_string()
+    };
+    if let Some(q) = sibling_of {
+        if let Some(dir) = q.parent() {
+            let sibling = dir.join(&exe);
+            if sibling.is_file() {
+                return Some(sibling);
+            }
+        }
+    }
+    if let Some(found) = find_on_path(&exe) {
         return Some(found);
     }
-    let candidates = qemu_candidates();
-    candidates.into_iter().find(|p| p.is_file())
+    qemu_tool_candidates(&exe).into_iter().find(|p| p.is_file())
 }
 
-fn qemu_candidates() -> Vec<PathBuf> {
+fn qemu_tool_candidates(exe: &str) -> Vec<PathBuf> {
     let mut out = Vec::new();
     if cfg!(windows) {
         for key in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
             if let Some(base) = std::env::var_os(key) {
                 let b = PathBuf::from(base);
-                out.push(b.join("qemu").join("qemu-system-x86_64.exe"));
-                out.push(b.join("QEMU").join("qemu-system-x86_64.exe"));
+                out.push(b.join("qemu").join(exe));
+                out.push(b.join("QEMU").join(exe));
             }
         }
         if let Some(home) = std::env::var_os("USERPROFILE") {
             let h = PathBuf::from(home);
-            out.push(h.join("scoop").join("shims").join("qemu-system-x86_64.exe"));
-            out.push(h.join("scoop").join("apps").join("qemu").join("current").join("qemu-system-x86_64.exe"));
+            out.push(h.join("scoop").join("shims").join(exe));
+            out.push(h.join("scoop").join("apps").join("qemu").join("current").join(exe));
         }
-        out.push(PathBuf::from(r"C:\ProgramData\chocolatey\bin\qemu-system-x86_64.exe"));
+        out.push(PathBuf::from(r"C:\ProgramData\chocolatey\bin").join(exe));
     } else {
-        out.push(PathBuf::from("/usr/bin/qemu-system-x86_64"));
-        out.push(PathBuf::from("/usr/local/bin/qemu-system-x86_64"));
-        out.push(PathBuf::from("/opt/homebrew/bin/qemu-system-x86_64"));
+        out.push(PathBuf::from("/usr/bin").join(exe));
+        out.push(PathBuf::from("/usr/local/bin").join(exe));
+        out.push(PathBuf::from("/opt/homebrew/bin").join(exe));
     }
     out
 }
@@ -189,11 +211,14 @@ pub fn probe_host(
     repo_root: &Path,
     cache_dir: &Path,
     explicit_qemu: Option<&Path>,
+    explicit_qemu_img: Option<&Path>,
     explicit_code: Option<&Path>,
     explicit_vars: Option<&Path>,
 ) -> HostInfo {
     let qemu_path = find_qemu(explicit_qemu);
     let qemu_version = qemu_path.as_deref().and_then(|q| command_first_line(q, &["--version"]));
+    let qemu_img_path = find_qemu_img(explicit_qemu_img, qemu_path.as_deref());
+    let qemu_img_version = qemu_img_path.as_deref().and_then(|q| command_first_line(q, &["--version"]));
     let firmware = find_firmware(explicit_code, explicit_vars, qemu_path.as_deref());
     HostInfo {
         os: std::env::consts::OS.to_string(),
@@ -205,6 +230,8 @@ pub fn probe_host(
         uefi_target_installed: check_uefi_target(),
         qemu_path,
         qemu_version,
+        qemu_img_path,
+        qemu_img_version,
         firmware,
     }
 }

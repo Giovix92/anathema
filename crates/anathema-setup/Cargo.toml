@@ -17,10 +17,16 @@ path = "src/main.rs"
 name = "anathema-esp"
 path = "src/bin/esp.rs"
 
+[[bin]]
+name = "anathema-setup-tui"
+path = "src/bin/tui.rs"
+
 [dependencies]
 anathema-kc = { path = "../anathema-kc" }
 anathema-media = { path = "../anathema-media" }
+crossterm = "0.28"
 eframe = { version = "0.33", default-features = false, features = ["glow", "default_fonts"] }
+ratatui = "0.29"
 
 [dependencies.windows-sys]
 version = "0.61"
@@ -34,9 +40,3 @@ features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ]
-
-[profile.release]
-opt-level = "s"
-lto = true
-codegen-units = 1
-strip = true

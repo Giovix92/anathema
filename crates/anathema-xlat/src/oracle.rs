@@ -610,7 +610,7 @@ pub fn gen_program_opts(rng: &mut Rng, n: usize, opts: &GenOpts) -> Vec<u32> {
                 }
             }
             Insn::Ldar { .. } | Insn::Stlr { .. } => {}
-            Insn::Ldex { size, .. } | Insn::Stex { size, .. } => {
+            Insn::Ldex { size, .. } => {
                 let _ = size;
             }
             _ => {}

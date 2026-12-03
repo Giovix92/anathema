@@ -29,6 +29,7 @@ Recent commits are almost all Design B (`xboot`, `anathema-kc`, `anathema-setup`
 | `anathema-hwcheck` | Checks the translator against real arm64 hardware: record on an Apple silicon Mac, replay on x86-64 Linux. |
 | `anathema-media` | IPSW and KDK tooling: update feed, ranged download, zip, plist, IM4P, AEA decryption, APFS reader, dyld shared cache reader, and KDK unpacking (`kdk/`: UDIF, HFS+, xar, pbzx, cpio). |
 | `anathema-setup` | Windows installer GUI (`src/app.rs`) and `anathema-esp` CLI (`src/bin/esp.rs`) targeting the Design B ESP layout. Embeds `anathema-xboot` (`EFI/BOOT/BOOTX64.EFI`) and `assets/xcp.bin`, downloads and unpacks the pinned Tahoe and macOS 27 KDKs, links `xkc.bin` with `anathema-kc`, writes `anathema/{xkernel,xkc.bin,xcp.bin}` to a 200 MiB FAT32 ESP, and formats the rest of the stick as exFAT. |
+| `anathema-test` | Cross-platform test, KDK/ESP setup, and QEMU runner (`src/qemu.rs`, `src/snapshot.rs`). Supports parallel matrix runs (`--cpu`, `--smp`, `--machine`, `--repeat`, `-j`), QCOW2 copy-on-write overlays, live VM+disk snapshots (`savevm`/`loadvm`), `--root-disk`, and milestone/panic early-exit polling. |
 
 ## Design B: how `anathema-xboot` starts the kernel
 
@@ -92,7 +93,7 @@ The scripts in `tools/` (along with `anathema-esp` in `crates/anathema-setup`) b
 | `mkroot.sh` | Fills an HFS+ image from a tar of a root tree through a helper Linux VM. |
 | `patchroot.sh`, `patchroot2.sh` | Run as launchd daemons in the helper HFS+ root. `patchroot.sh` mounts and patches the APFS recovery volume; `patchroot2.sh` wires in the `pmset` stub, strips `_Conclave` keys, and installs `mountpayload.sh`/`payload.plist` and symlinks for the GPU payload. |
 | `finalize.sh`, `startws.sh` | `finalize.sh` packages the patched APFS volume and payload partition via `mkdisk4.sh`, test-boots it once, and copies the image; `startws.sh` kickstarts `WindowServer`. |
-| `rundisk.sh`, `rundisk2.sh` | Boot a full disk image from an emulated USB stick. `rundisk2.sh` is parallel-safe: `SNAP=1` discards disk writes so several runs can share one image. Environment variables: `QCPU`, `QSMP`, `WAIT`, `IMG`, and `TAG` for `rundisk2.sh`. |
+| `rundisk.sh`, `rundisk2.sh`, `run_parallel.sh` | Boot a full disk image from an emulated USB stick. `rundisk2.sh` is parallel-safe (`SNAP=1` or `OVERLAY=1` QCOW2 COW overlay) and supports `ROOT`, `SAVEVM`/`LOADVM`, `STOP_ON_PANIC=1`, `UNTIL`, and macOS Homebrew edk2 firmware; `run_parallel.sh` fans out `rundisk2.sh` across `CPUS`/`REPEAT` with bounded `JOBS`. |
 | `mkfill.sh` | Installs a given file as `/sbin/launchd` in an image. |
 | `mkinit.py`, `mkinit_console.py`, `mkinit_commpage.py` | Build tiny static x86-64 Mach-O programs that print a line from user mode, usable as a stand-in `launchd` to check that user code runs at all. |
 | `udif.py`, `yaaextract.py`, `pbzxcat.py`, `ridiff_probe.py`, `kdk_*.py` | Helpers that unpack Apple's formats (UDIF disk images, YAA archives, pbzx streams, RIDIFF patches, KDK packages). |
@@ -112,7 +113,6 @@ The open work is tracked in [TODO.md](TODO.md). The ones that shape the design:
 ## Docs that are behind
 
 - [FAQ.md](FAQ.md) was written for Design A: it says the kernel stops when `exec` of `/sbin/launchd` fails with `errno 8` and that Anathema is "not a Hackintosh".
-- [TODO.md](TODO.md) still leaves the Rust `kcbuild.py` port and the USB setup tool unchecked under Tooling even though `anathema-kc` and `anathema-setup` now cover both.
 - [README.md](README.md) was updated on 24 November 2026 to lead with Design B (with a couple of `"open PR"` notes for `anathema-kc` and `anathema-setup`, which have since landed) and moves Design A into its research-track section.
 
 ## About this document
