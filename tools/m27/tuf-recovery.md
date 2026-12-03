@@ -366,10 +366,8 @@ and turns the USB SMIs off. It prints each controller's registers before and aft
   slots at log area + 0x7000. A lock at +0x30 lets only the first cpu dump and parks the others. The next start's
   report.txt decodes them ("PCI config at the timed reset": command/status, pin/line, MSI and MSI-X enable, mask,
   address, data, PM state), so working NVMe can be compared with XHC1 as macOS left them.
-- The first three timed-reset runs on the TUF (T600 twice, T120 once) all lost their log: the next loader start
-  found no magic in the log area. Every run that kept its log had reset while still at "Still waiting for root
-  device"; every run that lost it had mounted root and started launchd. So something macOS does after the root
-  mount (a CMOS or NVRAM write are the suspects) makes the next reset wipe RAM. The windows boots after those runs
-  report a firmware time of 2024-10-17. For the xHCI data, `xa-tuf-noroot.txt` uses a boot-uuid that matches
-  nothing, so the kernel keeps waiting for root after the stick enumerates and T120 fires in the state that kept
-  its log (`tuf-esp.ps1 -ArgsFile xa-tuf-noroot.txt -Timed 120`).
+- The first three timed-reset runs on the TUF (T600 twice, T120 once) lost their log, but only because the stick
+  was not booted again after the reset: the firmware goes back to its default boot entry, and the log lives only in
+  RAM until the next loader start writes report.txt. After the reset, pick the stick in the boot menu again (no
+  power-off in between). `xa-tuf-noroot.txt` (a boot-uuid that matches nothing, so the kernel keeps waiting for root
+  after the stick enumerates) is for runs that only need the USB part (`tuf-esp.ps1 -ArgsFile xa-tuf-noroot.txt`).
