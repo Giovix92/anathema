@@ -50,3 +50,7 @@ com.apple.AppleFSCompression.AppleFSCompressionTypeZlib
 com.apple.AppleFSCompression.AppleFSCompressionTypeDataless
 com.apple.iokit.IONDRVSupport
 com.apple.filesystems.lifs
+com.apple.AppleGPUWrangler
+com.apple.AppleGraphicsDeviceControl
+com.apple.iokit.IOAcceleratorFamily2
+com.apple.iokit.IOSurface

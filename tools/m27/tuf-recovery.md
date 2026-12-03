@@ -9,11 +9,9 @@ on `usb-storage` behind `qemu-xhci`. The root is the BaseSystem HFS+ volume as G
 ## Where it stands
 
 - Boots to multi-user with 4 CPUs. About 130 launchd services spawn, none are refused as "non-system".
-- WindowServer starts, opens the HID system and initializes CoreDisplay. Then it waits forever in
-  `GPUWranglerOpenWithTimeout`, because our kext collection has no AppleGPUWrangler. The screen still shows
-  the early verbose console.
-- Next step: link AppleGPUWrangler, IOSurface, IOAcceleratorFamily2 and AppleGraphicsDeviceControl into
-  `xkc.bin`. These are the roots the m27 handoff adds.
+- WindowServer runs and owns the display: a cursor shows at the top left.
+- The Aqua session (`gui/0`) exists, but no recovery UI app starts: `recoveryosd` deadlocks in ASL logging
+  (section 6).
 
 ## Fixes, in the order the boot hit them
 
@@ -72,7 +70,40 @@ Fix: slot +488 now stores the OSBoolean true singleton in `*out` and returns 0. 
 
 With it, analyticsd runs and WindowServer gets through HID setup: "Successfully opened the IOHIDSession".
 
-### 5. WindowServer waits for AppleGPUWrangler (open)
+### 5. WindowServer waits for AppleGPUWrangler (fixed: kc roots)
+
+`tools/kc-roots.txt` now also has `com.apple.AppleGPUWrangler`, `com.apple.AppleGraphicsDeviceControl`
+(both plug-ins of AppleGraphicsControl.kext), `com.apple.iokit.IOAcceleratorFamily2` and
+`com.apple.iokit.IOSurface`.
+- The collection links 73 kexts and grows from 9.8 to 10.7 MB.
+- Without the new roots, the link is byte-identical to setup's `xkc.bin`.
+- WindowServer then finishes `WSInitialize` and idles in `server_loop`. It owns the display: a cursor
+  appears at the top left.
+
+No per-kext entitlement shim was needed, because of fix 4.
+
+### 6. recoveryosd deadlocks before starting the UI (open)
+
+`recoveryosd` (pid ~67) does several things, then stops logging:
+- creates the `loginwindow/67` domain;
+- turns it into `gui/0` (Aqua);
+- sets up root's keychain;
+- connects to WindowServer and launchservicesd.
+
+It never starts RecoveryOS Agent or Language Chooser. `loginwindowLite` is refused with error 152, but
+that's expected: it's `_LimitLoadToBootMode = fvunlock`.
+
+`sample recoveryosd`:
+- main thread: `NSColorSetUserAccentColor → MobileGestalt → os_log → _os_log_mirror_syslog → asl_open →
+  _asl_notify_open → pthread_mutex wait`;
+- the thread holding the lock: `libinfo check_groups → asl_log → _asl_mt_shim_send_message →
+  _xpc_pipe_routine → mach_msg`, with no reply.
+
+`syslogd` itself is idle, its receive loop is in `mach_msg`. Every process also logs failed lookups of
+`com.apple.system.opendirectoryd.membership`, which is probably why `check_groups` logs at all. Next: find
+out why the ASL pipe gets no reply, or give libinfo a membership service.
+
+### (old) WindowServer stack before fix 5
 
 `sample WindowServer 3`:
 
