@@ -536,6 +536,40 @@ pub fn patch_wait_forever_probe(kext_blob: &mut [u8], probe: &WaitForeverProbe) 
     hits.len()
 }
 
+/// In `AppleBusPowerController::start` (Tahoe 25G342): the end of the EC search and its `je no_ec` (rel32 0x25a).
+pub const BUS_POWER_EC_SIG: [u8; 26] = [
+    0x4d, 0x85, 0xff, 0x74, 0x09, 0x49, 0x8b, 0x07, 0x4c, 0x89, 0xff, 0xff, 0x50, 0x28, 0x4d, 0x85, 0xe4, 0x0f, 0x84,
+    0x5a, 0x02, 0x00, 0x00, 0x48, 0x8d, 0x3d,
+];
+/// The `je` within the signature, and its two waits with no timeout after it (for "EC", then for AppleSMC).
+pub const BUS_POWER_JE_OFF: usize = 17;
+pub const BUS_POWER_WAITS: [usize; 2] = [0x29, 0xf5];
+
+/// `AppleBusPowerController::start` finds the ACPI EC (PNP0C09) and then waits with no timeout for an
+/// IOACPIPlatformDevice named "EC" and for AppleSMC, from the IOResources matching thread, like the Type-C host
+/// resources probes. Its `je` to the no-EC path ("no SMCEC device", start fails, as in QEMU) becomes a `jmp`.
+/// Returns the number of sites found; patches only a single verified one.
+pub fn patch_bus_power_no_ec(kext_blob: &mut [u8]) -> usize {
+    let hits: Vec<usize> = kext_blob
+        .windows(BUS_POWER_EC_SIG.len())
+        .enumerate()
+        .filter(|(i, w)| {
+            *w == BUS_POWER_EC_SIG
+                && BUS_POWER_WAITS.iter().all(|&o| {
+                    let at = i + BUS_POWER_JE_OFF + o;
+                    kext_blob.get(at..at + WAIT_FOREVER.len()) == Some(&WAIT_FOREVER[..])
+                })
+        })
+        .map(|(i, _)| i)
+        .collect();
+    if hits.len() == 1 {
+        // je rel32 (6 bytes, target = end + 0x25a) -> jmp rel32 (5 bytes, so rel32 + 1) + nop
+        let je = hits[0] + BUS_POWER_JE_OFF;
+        kext_blob[je..je + 6].copy_from_slice(&[0xe9, 0x5b, 0x02, 0x00, 0x00, 0x90]);
+    }
+    hits.len()
+}
+
 /// Patches `tsc_init`'s `mov rcx, [rip + ...]` to `mov ecx, tsc_ratio; nop; nop`.
 pub fn patch_tsc_ratio_site(site: &mut [u8], tsc_ratio: u32) -> bool {
     if site.len() < 7 || site[0..3] != [0x48, 0x8b, 0x0d] {

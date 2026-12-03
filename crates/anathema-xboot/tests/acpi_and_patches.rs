@@ -431,3 +431,21 @@ fn type_c_probes_stop_waiting_for_an_smc_or_ec() {
     blob[0x40 + b.wait_off..0x40 + b.wait_off + 7].copy_from_slice(&WAIT_FOREVER);
     assert_eq!(patch_wait_forever_probe(&mut blob, b), 0);
 }
+
+#[test]
+fn bus_power_controller_takes_the_no_ec_path() {
+    use anathema_xboot::patches::{patch_bus_power_no_ec, BUS_POWER_EC_SIG, BUS_POWER_JE_OFF, BUS_POWER_WAITS, WAIT_FOREVER};
+    let mut blob = vec![0u8; 0x400];
+    blob[0x40..0x40 + BUS_POWER_EC_SIG.len()].copy_from_slice(&BUS_POWER_EC_SIG);
+    let je = 0x40 + BUS_POWER_JE_OFF;
+    let mut only_one = blob.clone();
+    only_one[je + BUS_POWER_WAITS[0]..je + BUS_POWER_WAITS[0] + 7].copy_from_slice(&WAIT_FOREVER);
+    assert_eq!(patch_bus_power_no_ec(&mut only_one), 0, "both waits must be there");
+    for o in BUS_POWER_WAITS {
+        blob[je + o..je + o + 7].copy_from_slice(&WAIT_FOREVER);
+    }
+    assert_eq!(patch_bus_power_no_ec(&mut blob), 1);
+    assert_eq!(&blob[je..je + 6], &[0xe9, 0x5b, 0x02, 0x00, 0x00, 0x90]);
+    // same target: je ends at je+6 with rel 0x25a, jmp ends at je+5 with rel 0x25b
+    assert_eq!(je + 6 + 0x25a, je + 5 + 0x25b);
+}

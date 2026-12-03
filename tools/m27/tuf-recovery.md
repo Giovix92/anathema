@@ -331,3 +331,7 @@ and turns the USB SMIs off. It prints each controller's registers before and aft
   SETP/RQOP. Both probes are now patched (`USB_HOST_RESOURCES_PROBES`).
 - Also seen: the DSDT's HPET `_STA` clears HPEN unless the OS answers _OSI("Windows 2006"), so there is no HPET
   ("HPET: map device registers failed"). Not known to matter yet.
+- Then `AppleBusPowerController` (IOResources, matches on IORTC) took the same spot: its start finds the EC and waits
+  forever for "EC" and then for AppleSMC. `patch_bus_power_no_ec` sends it down its no-EC path ("no SMCEC device",
+  start fails, as in QEMU). In the 25G342/26B131 KDKs only AppleACPIPlatform, AppleACPIEC, IOUSBHostFamily and
+  AppleBusPowerController mention PNP0C09, so this should be the last of these EC waits.
