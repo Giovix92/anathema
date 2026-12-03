@@ -211,6 +211,41 @@ works for QEMU's `-vga std` slot.
   (`x /Ngx <kernel va>`) reads kernel memory fine while the guest runs. That's how the AMFI table was
   read: `_amfi` = `0xffffff800295d000`, all slots → `+0x800`.
 
+## Upstream merged in (2026-12-03)
+
+- `origin/main` up to `8b7f396`: NECP management-level patch, setup GPT image builder, hwinfo, CI, docs.
+  One conflict, the patch-list imports in `main.rs`.
+- **#26** (no COM1 → drop `serial=`): applied.
+- **#27** (boot report): applied.
+  - It collided with this branch's marker caves. `tools/mkmark.py` used `0xc42f30..0xc43000`, and #27's kprintf
+    cave sits at `0xc42f40`. The marker code overwrote the hook, and right after `Kernel boot args` the serial
+    output turned into a repeating `p`P@0 ` byte pattern and the boot stopped.
+  - Fix: the marker window now starts at `0xc42fc0`, a test holds the kputc cave under `0x80` bytes, and
+    `xmark.bin` is regenerated. The `_panic` flag no longer fits; the report records panics anyway.
+- **#23 / #28** (no allocation after exit_boot_services) and **#24** (framebuffer above 4 GiB): not taken. This
+  branch already has its own fixes for both: the `Blob` stack copies (covering `install_markers` too) and
+  `set_boot_args_video` with `BA_VIDEO`/`BA_VIDEO_V1`. The two versions conflict line by line.
+- After the merge, QEMU reaches the Recovery menu again, with the same image and steps.
+
+## The TUF stick (`tuf.img`)
+
+It's the QEMU image above, prepared for hardware:
+- **Root:** the `com.anathema.anxlog` LaunchDaemon is removed, and `/usr/local/bin/anxlog.sh` is now `exit 0`.
+  On real hardware `/dev/disk0s1` may well be the internal NVMe's EFI partition, and the logger writes raw
+  sectors there.
+- **ESP:** the debug leftovers are deleted. `\anathema\xreport` (empty) turns on #27's checkpoints: 109
+  checkpoints and 5 panic reset hooks. The next start writes `\anathema\report.txt` and `kernel-prev.log`.
+- **xargs:** `-v debug=0x14e kt_fixed_zones=200 kt_var_heaps=6 rd=uuid boot-uuid=6A9E1C42-7D3B-4F5A-9C21-3E8B0D4F7A15`.
+  No `serial=`, no `dk=`, no `cpus=1`: the topology fix handles all cores.
+- In QEMU with these settings: Language Chooser, then Return opens the Recovery menu.
+
+On the TUF:
+- Secure Boot must be off (the loader is unsigned). Pick the stick in the boot menu (Esc/F8).
+- Use a USB-A port. The USB-C ports hang off the USB4 controller, which may have no driver.
+- Bring a USB keyboard and mouse. The built-in keyboard and touchpad are not USB, and macOS has no driver for
+  them.
+- If it stops, boot the stick once more (or any OS that can read FAT) and read `\anathema\report.txt`.
+
 ## TUF CPU SSDT (carried in this branch)
 
 The A15's DSDT declares its processors as `Device (ACPI0007)` objects under `\_SB.PLTF` instead of
