@@ -910,6 +910,12 @@ mod uefi_app {
         }
         let xkc = parse_xkc_header(&kext_blob);
         let have_kext = xkc.is_some();
+        // install_kc copies the block to base_va - KBASE (32 MB); it must end below the log area (48 MB)
+        if let Some(h) = &xkc {
+            if h.base_va - KBASE + h.blob_len > LOG_AREA_PA {
+                return fail("the kext collection is too big: it would reach the log area at 48 MB");
+            }
+        }
         let cp_blob: Vec<u8> = fs.read(cstr16!("\\anathema\\xcp.bin")).unwrap_or_default();
         let cp2_blob: Vec<u8> = fs.read(cstr16!("\\anathema\\xcp2.bin")).unwrap_or_default();
         let cp3_blob: Vec<u8> = fs.read(cstr16!("\\anathema\\xcp3.bin")).unwrap_or_default();

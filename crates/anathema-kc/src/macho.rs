@@ -193,6 +193,18 @@ impl Macho {
         Ok(out)
     }
 
+    /// Every section-defined symbol (local or external), in table order.
+    pub fn defined_symbols(&self) -> Result<Vec<(String, u64)>> {
+        let mut out = Vec::new();
+        for i in 0..self.nsyms() {
+            let s = self.sym_at(i)?;
+            if s.n_type & N_SECT_MASK == N_SECT_MASK {
+                out.push((s.name, s.value));
+            }
+        }
+        Ok(out)
+    }
+
     /// Value of the first section-defined symbol with this name.
     pub fn find_sym(&self, name: &str) -> Result<Option<u64>> {
         for i in 0..self.nsyms() {
