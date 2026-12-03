@@ -1,7 +1,7 @@
 # Writes D:\anathema-cache\recovery\tuf.img to the "General UDisk" USB stick and verifies it.
 # Run from an elevated PowerShell:  powershell -ExecutionPolicy Bypass -File D:\anathema-cache\write-tuf-stick.ps1
-# -DryRun only finds and checks the stick (works without admin).
-param([switch]$DryRun)
+# -DryRun only finds and checks the stick (works without admin). -VerifyOnly skips the write and only compares.
+param([switch]$DryRun, [switch]$VerifyOnly)
 $ErrorActionPreference = 'Stop'
 $img = 'D:\anathema-cache\recovery\tuf.img'
 
@@ -18,9 +18,13 @@ if ($len -ge $d.Size) { throw "image ($len) does not fit on the stick ($($d.Size
 "image:  $img, $len bytes"
 if ($DryRun) { 'dry run: nothing written'; return }
 
+$chunk = 4MB
+$buf = New-Object byte[] $chunk
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) { throw 'run this from an elevated PowerShell (Run as administrator)' }
 
+$locks = @()
+if (-not $VerifyOnly) {
 # Removable disks can't be set offline, so lock and dismount every volume on the stick instead
 # (as Rufus does). The handles stay open until the write is done, so Windows can't remount them.
 Add-Type -TypeDefinition @'
@@ -44,7 +48,6 @@ public static class Vol {
 }
 '@
 Set-Disk -Number $d.Number -IsReadOnly $false
-$locks = @()
 foreach ($p in @(Get-Partition -DiskNumber $d.Number -ErrorAction SilentlyContinue)) {
     foreach ($ap in @($p.AccessPaths | Where-Object { $_ -like '\\?\Volume{*' })) {
         $vp = $ap.TrimEnd('\')
@@ -52,8 +55,6 @@ foreach ($p in @(Get-Partition -DiskNumber $d.Number -ErrorAction SilentlyContin
         $locks += [Vol]::LockAndDismount($vp)
     }
 }
-$chunk = 4MB
-$buf = New-Object byte[] $chunk
 $src = [IO.File]::OpenRead($img)
 $dst = New-Object IO.FileStream("\\.\PhysicalDrive$($d.Number)", [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::ReadWrite, $chunk, [IO.FileOptions]::WriteThrough)
 try {
@@ -65,7 +66,9 @@ try {
     }
     $dst.Flush()
 } finally { $src.Close(); $dst.Close() }
-'written, verifying...'
+'written'
+}
+'verifying...'
 
 # Read the same number of bytes back and compare hashes.
 $sha = [Security.Cryptography.SHA256]::Create()
@@ -75,9 +78,10 @@ $sha2 = [Security.Cryptography.SHA256]::Create()
 try {
     $left = $len
     while ($left -gt 0) {
-        $want_n = [int][math]::Min($chunk, $left)
+        $want_n = [int][math]::Min([long]$chunk, [long]$left)
         $rn = $want_n; if ($rn % 512) { $rn += 512 - ($rn % 512) }
-        $got = $rd.Read($buf, 0, $rn)
+        $got = 0
+        while ($got -lt $rn) { $r = $rd.Read($buf, $got, $rn - $got); if ($r -le 0) { break }; $got += $r }
         if ($got -lt $want_n) { throw "short read" }
         [void]$sha2.TransformBlock($buf, 0, $want_n, $null, 0); $left -= $want_n
     }
