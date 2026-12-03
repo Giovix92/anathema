@@ -1,0 +1,59 @@
+# Reads or changes files on the TUF stick's EFI partition (needs an elevated PowerShell).
+#   -Diag    root-wait diagnosis: \anathema\xstop resets right after "Still waiting for root device" and the
+#            service-plane dump (io=0x1000 in xargs.txt), so the next boot saves the whole kernel log
+#   -Normal  back to the normal boot args, no xstop
+#   -Loader  copy the loader from D:\anathema-cache\xcp-m27\BOOTX64.EFI to \EFI\BOOT\BOOTX64.EFI
+#   -Get     copy report.txt, kernel-prev.log and boot.log to D:\anathema-cache\tuf-report\<time>
+# Usage: powershell -ExecutionPolicy Bypass -File D:\anathema-cache\tuf-esp.ps1 -Get
+param([switch]$Diag, [switch]$Normal, [switch]$Get, [switch]$Loader)
+$ErrorActionPreference = 'Stop'
+$cache = 'D:\anathema-cache'
+
+$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $admin) { throw 'run this from an elevated PowerShell (Run as administrator)' }
+
+# the stick, matched by identity (as in write-tuf-stick.ps1), and its EFI partition
+$disks = @(Get-Disk | Where-Object {
+    $_.BusType -eq 'USB' -and $_.FriendlyName -eq 'General UDisk' -and
+    $_.UniqueId -like 'USBSTOR\DISK&VEN_GENERAL&PROD_UDISK*' -and
+    $_.Size -gt 14GB -and $_.Size -lt 16GB -and -not $_.IsBoot -and -not $_.IsSystem })
+if ($disks.Count -ne 1) { throw "expected exactly one General UDisk USB stick (14-16 GB), found $($disks.Count)" }
+$part = Get-Partition -DiskNumber $disks[0].Number | Where-Object GptType -eq '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}'
+if (@($part).Count -ne 1) { throw 'no single EFI partition on the stick' }
+
+# give it a drive letter for the duration, then take it away again
+Add-PartitionAccessPath -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -AssignDriveLetter
+$letter = (Get-Partition -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber).DriveLetter
+if (-not $letter -or $letter -eq [char]0) { throw 'could not give the EFI partition a drive letter' }
+$a = "${letter}:\anathema"
+try {
+    "EFI partition at ${letter}:"
+    if ($Get) {
+        $out = Join-Path $cache ('tuf-report\' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+        New-Item -ItemType Directory -Force $out | Out-Null
+        foreach ($f in 'report.txt', 'kernel-prev.log', 'boot.log', 'xargs.txt', 'xstop') {
+            if (Test-Path "$a\$f") { Copy-Item "$a\$f" $out; "copied $f" } else { "no $f" }
+        }
+        "saved in $out"
+    }
+    if ($Diag) {
+        Copy-Item "$cache\xstop-rootwait.txt" "$a\xstop" -Force
+        Copy-Item "$cache\xa-tuf-diag.txt" "$a\xargs.txt" -Force
+        if (-not (Test-Path "$a\xreport")) { New-Item -ItemType File "$a\xreport" | Out-Null }
+        'diag mode on: xstop + io=0x1000'
+    }
+    if ($Loader) {
+        $src = "$cache\xcp-m27\BOOTX64.EFI"; $dst = "${letter}:\EFI\BOOT\BOOTX64.EFI"
+        Copy-Item $src $dst -Force
+        if ((Get-FileHash $src).Hash -ne (Get-FileHash $dst).Hash) { throw 'the loader on the stick does not match the new one' }
+        "loader updated ($((Get-Item $dst).Length) bytes)"
+    }
+    if ($Normal) {
+        if (Test-Path "$a\xstop") { Remove-Item "$a\xstop" }
+        Copy-Item "$cache\xa-tuf.txt" "$a\xargs.txt" -Force
+        'normal boot args, no xstop'
+    }
+    Get-ChildItem $a | Format-Table Name, Length, LastWriteTime -AutoSize | Out-String
+} finally {
+    Remove-PartitionAccessPath -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -AccessPath "${letter}:\"
+}

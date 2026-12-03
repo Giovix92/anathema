@@ -290,3 +290,26 @@ so there it prints "cpu table not needed".
    ```
    The controller has 4 ports; port 5 is refused. `sendkey ret` on the Language Chooser opens the
    Recovery menu about a minute later.
+
+## On the TUF itself (2026-12-03)
+
+First boot from the stick on the ASUS TUF A15 (Ryzen 7 7735HS, AMI firmware 0x50018): the kernel gets through
+ACPI, all 16 threads and both NVMe drives, then sits at `Still waiting for root device` on every USB port.
+
+**Getting the log out without a serial port or a keyboard.** `\anathema\xstop` with
+`R0xffffff8000a830f5` puts a reset right after IOFindBSDRoot's first root-wait timeout (60 s) and its
+service-plane dump, which `io=0x1000` turns on. The reset is warm, so the next start of the loader finds the kernel
+log in RAM and writes `report.txt` and `kernel-prev.log`. `tools/m27/tuf-esp.ps1 -Diag` / `-Get` put those files on
+the stick's EFI partition and fetch the report (elevated PowerShell). QEMU/WHPX can't test the second half: any guest
+reset kills the vCPU (`WHPX: Unexpected VP exit code 4`).
+
+**What the log shows.** All five xHCI controllers (XHC0/1 on GP17, XHC2/3/4 on GP19) get `AppleUSBXHCIPCI`, but
+no ports appear under any of them, and each IOPCIDevice is still `busy 1` four minutes in. In QEMU the same driver
+has its AppleUSB20/30XHCIPort children and the PCI device is `busy 0`. So `AppleUSBXHCIPCI::start()` never
+returns on the TUF. PCI setup itself is fine: BAR0 assigned, `cmd 0x0007`.
+
+**Fix being tried: xHCI ownership handoff in the loader** (`crates/anathema-xboot/src/xhci.rs`, like OpenCore's
+ReleaseUsbOwnership). Before leaving boot services, the loader finds every xHCI through the MCFG table, sets "OS
+owned" in USB Legacy Support, waits up to 1 s for the firmware to drop "BIOS owned" (and clears it if it doesn't),
+and turns the USB SMIs off. It prints each controller's registers before and after on screen and in boot.log.
+`\anathema\xnousbhandoff` turns it off. QEMU's xHCI has no legacy capability, and QEMU still boots from USB.
