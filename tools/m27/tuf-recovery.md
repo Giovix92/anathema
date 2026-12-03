@@ -441,10 +441,15 @@ and turns the USB SMIs off. It prints each controller's registers before and aft
   `ITE5570` is a second I2C HID device (ASUS hotkeys and backlight, left for later).
 - Kexts: VoodooPS2Controller 2.3.7 (Controller + Keyboard) and VoodooI2C 2.9.1 (VoodooI2C, VoodooI2CServices,
   VoodooGPIO, VoodooInput, VoodooI2CHID), none needs Lilu. VoodooI2C matches `AMDI0010`, VoodooGPIO `AMDI0030`.
-  KC: `mkkc.sh OUT --ext <dir with the three .kext folders>` plus their seven bundle ids as extra roots
-  (`kc-input.bin`; `mkkc.sh` alone still rebuilds the stick's previous `kc-hid.bin` byte for byte).
+  KC: `EXT_FIRST=<dir with the three .kext folders> mkkc.sh OUT` plus their seven bundle ids as extra roots
+  (`kc-input.bin`; `mkkc.sh` alone still rebuilds the stick's previous `kc-hid.bin` byte for byte). The extra
+  folder must come before the KDKs: `--prefer-last` takes corecrypto, AppleImage4 and the other kec bundles
+  from the last `--ext`, which has to stay 26B131. The first try appended `--ext` at the end, got the Tahoe
+  corecrypto and AppleImage4, and panicked at 0.29 s in AppleImage4 (page fault at 0). Check a new collection
+  by joining its map with the previous one: every shared bundle must keep its size and source path.
 - The Voodoo kexts were built against an older IOHIDFamily and name 21 `_RESERVED` padding slots of
   IOHIDDevice and IOHIDEventService that Apple has since filled. anathema-kc pointed those at its return-0 stub;
   it now fills them from the parent class's vtable as kxld does (105 slots), so none are left unresolved.
 - The loader now refuses a kext collection that would reach the log area at 48 MB (this one ends near 42.6 MB).
-- On the stick (`tuf-esp.ps1 -Loader -Kc kc-input.bin`, normal boot args): to be tested.
+- On the stick (`tuf-esp.ps1 -Loader -Kc kc-input.bin`, normal boot args plus `-vi2c-force-polling`, which makes
+  VoodooI2C poll the trackpad unless its ACPI device has a plain APIC interrupt): to be tested.
