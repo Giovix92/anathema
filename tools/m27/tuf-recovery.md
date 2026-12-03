@@ -313,3 +313,18 @@ ReleaseUsbOwnership). Before leaving boot services, the loader finds every xHCI 
 owned" in USB Legacy Support, waits up to 1 s for the firmware to drop "BIOS owned" (and clears it if it doesn't),
 and turns the USB SMIs off. It prints each controller's registers before and after on screen and in boot.log.
 `\anathema\xnousbhandoff` turns it off. QEMU's xHCI has no legacy capability, and QEMU still boots from USB.
+
+### IOMMU off, and the real blocker (2026-12-03, later)
+
+- The firmware does leave the AMD IOMMU on (control 0x1405, IVinfo 0x203043). The loader now clears IommuEn after
+  exit (`\anathema\xkeepiommu` keeps it). That alone changed nothing: same busy devices, same root wait.
+- The service plane shows IOResources `busy 1`, its last child `AppleUSBHostResourcesTypeC`, and none of the
+  children QEMU has after AppleUSBHostResources (AppleImage4, apfs, hfs, lifs, IOHIDSystem, AppleFileSystemDriver).
+- Tahoe's `AppleUSBHostResourcesTypeC::probe` (the KC takes IOUSBHostFamily from 25G342) looks for an ACPI
+  embedded controller (PNP0C09) and then calls `waitForMatchingService(AppleSMC, -1)`. Every laptop has an EC, QEMU
+  has none, and there is no SMC: the probe never returns, IOResources matching stops there, no file system ever
+  loads. The 30 s IORTC/IONVRAM waits in IOKitInitializeTime also time out behind it (RTC "found" at 140-180 s).
+- Fix: `patch_usb_typec_probe` makes that probe return NULL at once (single verified site in xkc.bin), so the plain
+  AppleUSBHostResources wins as in QEMU.
+- Also seen: the DSDT's HPET `_STA` clears HPEN unless the OS answers _OSI("Windows 2006"), so there is no HPET
+  ("HPET: map device registers failed"). Not known to matter yet.

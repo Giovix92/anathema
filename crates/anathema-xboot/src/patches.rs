@@ -485,6 +485,37 @@ pub fn patch_pci_10bit_tags(kext_blob: &mut [u8]) -> usize {
     hits.len()
 }
 
+/// Start of `AppleUSBHostResourcesTypeC::probe` (IOUSBHostFamily, Tahoe 25G342) in `xkc.bin`.
+pub const USB_TYPEC_PROBE_SIG: [u8; 27] = [
+    0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x18, 0x48, 0x89,
+    0xd3, 0x48, 0x89, 0x75, 0xc8, 0x49, 0x89, 0xff,
+];
+/// `mov rsi, -1` (no timeout) for its `waitForMatchingService("AppleSMC")`, 0xac bytes into the probe.
+pub const USB_TYPEC_WAIT_FOREVER: [u8; 7] = [0x48, 0xc7, 0xc6, 0xff, 0xff, 0xff, 0xff];
+pub const USB_TYPEC_WAIT_OFF: usize = 0xac;
+
+/// `AppleUSBHostResourcesTypeC::probe` finds the ACPI embedded controller (PNP0C09, every laptop has one) and then
+/// waits for AppleSMC with no timeout. There is no SMC here, so IOResources matching stops in that probe for good:
+/// apfs, hfs, AppleImage4 and HID never load and the boot disk is never found ("Still waiting for root device").
+/// The probe is made to return NULL at once, so the plain AppleUSBHostResources wins, as on a machine without an
+/// EC. Returns the number of sites found; patches only a single verified one.
+pub fn patch_usb_typec_probe(kext_blob: &mut [u8]) -> usize {
+    let hits: Vec<usize> = kext_blob
+        .windows(USB_TYPEC_PROBE_SIG.len())
+        .enumerate()
+        .filter(|(i, w)| {
+            *w == USB_TYPEC_PROBE_SIG
+                && kext_blob.get(i + USB_TYPEC_WAIT_OFF..i + USB_TYPEC_WAIT_OFF + USB_TYPEC_WAIT_FOREVER.len())
+                    == Some(&USB_TYPEC_WAIT_FOREVER[..])
+        })
+        .map(|(i, _)| i)
+        .collect();
+    if hits.len() == 1 {
+        kext_blob[hits[0]..hits[0] + 3].copy_from_slice(&[0x31, 0xc0, 0xc3]); // xor eax, eax; ret
+    }
+    hits.len()
+}
+
 /// Patches `tsc_init`'s `mov rcx, [rip + ...]` to `mov ecx, tsc_ratio; nop; nop`.
 pub fn patch_tsc_ratio_site(site: &mut [u8], tsc_ratio: u32) -> bool {
     if site.len() < 7 || site[0..3] != [0x48, 0x8b, 0x0d] {

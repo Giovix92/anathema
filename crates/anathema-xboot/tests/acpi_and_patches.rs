@@ -397,3 +397,29 @@ fn kputc_cave_stays_below_the_marker_caves() {
     let c = build_kputc_cave(KPUTC_CAVE_PA, 0x300_0040, 0x300_1000, 0x10000, 0x105_b970);
     assert!(KPUTC_CAVE_PA + c.len() as u64 <= 0xc4_2fc0, "kputc cave is {} bytes", c.len());
 }
+
+#[test]
+fn type_c_probe_stops_waiting_for_an_smc() {
+    use anathema_xboot::patches::{patch_usb_typec_probe, USB_TYPEC_PROBE_SIG, USB_TYPEC_WAIT_FOREVER, USB_TYPEC_WAIT_OFF};
+    let probe = |at: usize, blob: &mut Vec<u8>| {
+        blob[at..at + USB_TYPEC_PROBE_SIG.len()].copy_from_slice(&USB_TYPEC_PROBE_SIG);
+        blob[at + USB_TYPEC_WAIT_OFF..at + USB_TYPEC_WAIT_OFF + 7].copy_from_slice(&USB_TYPEC_WAIT_FOREVER);
+    };
+    let mut one = vec![0u8; 0x400];
+    probe(0x40, &mut one);
+    assert_eq!(patch_usb_typec_probe(&mut one), 1);
+    assert_eq!(&one[0x40..0x44], &[0x31, 0xc0, 0xc3, 0xe5]);
+
+    // the prologue alone (another function) is not enough
+    let mut other = vec![0u8; 0x400];
+    other[0x40..0x40 + USB_TYPEC_PROBE_SIG.len()].copy_from_slice(&USB_TYPEC_PROBE_SIG);
+    assert_eq!(patch_usb_typec_probe(&mut other), 0);
+    assert_eq!(other[0x40], 0x55);
+
+    // two copies: left alone
+    let mut two = vec![0u8; 0x400];
+    probe(0x10, &mut two);
+    probe(0x200, &mut two);
+    assert_eq!(patch_usb_typec_probe(&mut two), 2);
+    assert_eq!((two[0x10], two[0x200]), (0x55, 0x55));
+}
