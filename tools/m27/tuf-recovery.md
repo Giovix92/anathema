@@ -375,3 +375,23 @@ and turns the USB SMIs off. It prints each controller's registers before and aft
   a boot-uuid that matches nothing, so the kernel keeps waiting for root after the stick enumerates and the timed
   reset fires in the state that kept its log (`tuf-esp.ps1 -ArgsFile xa-tuf-noroot.txt -Timed 120`). After the
   reset, pick the stick in the boot menu again, with no power-off in between.
+
+### The no-root T120 run (2026-12-03, 22:30): interrupts do work
+
+- The log survived (noroot args, T120, stick booted again after the reset). PCI config at the reset: XHC1
+  (36:00.4) and both 37:00.x controllers have MSI on, address 0xfee00000, vectors 0x73-0x77, INTx disabled, no
+  per-vector masking; the idle XHC0/XHC2 are in D3. These controllers offer one vector only (MSI: 1 message,
+  MSI-X: table size 1; Windows also gives each one message). NVMe uses MSI-X. The driver logs "MSI interrupt 1"
+  for every controller and IOPCIFamily logs msiEnable 1.
+- Interrupts arrive: Enable Slot completes within a few ms, and `executeCommand` sleeps on a deadline (the
+  "timeout after" line only on failure), so it was woken by the interrupt path. `AppleUSBXHCI::filterOccurred`
+  walks all eight interrupters on every interrupt, so the single vector is handled as designed. The earlier
+  "interrupts never arrive" reading was wrong.
+- The Address Device that times out comes back as completion code 25 (Command Aborted): the controller really did
+  not finish it in 2 s. The retry enumerates the stick 18 s later (PRT1, 480 Mbps), then the SCSI steps take
+  12-30 s each (MODE_SENSE_06 fails at 79.7 s, media at 85.8 s). The slowness is in transfers to the device, not
+  in noticing completions.
+- Separate one-off delay: XHC0, XHC1 and XHC2 all stop in `createPortPropertyTable` from 2.03 s and all go on at
+  9.967 s. Their port methods are plain `_UPC`/`_PLD` returns, so they were waiting for the ACPI interpreter while
+  something else held it for 8 s. The Type-C controllers (37:00.3/.4) finished their ports in a millisecond.
+- Next: the same run with the stick on a Type-C port (other controller) to tell port/controller from stick.
