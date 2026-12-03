@@ -134,6 +134,7 @@ pub const RESET_HOOKS: &[&str] = &[
 
 // layout of the log area's header (offsets from LOG_AREA_PA; 0 magic, 8 kprintf count, 16 reset hook id)
 pub const HDR_SEQ: u64 = 0x20; // u32: checkpoint entries so far
+pub const HDR_DEADLINE: u64 = 0x28; // u64: tsc value after which the timed reset (xstop T token) fires
 pub const HDR_RING: u64 = 0x100; // u8[256]: last checkpoint ids (1-based), ring indexed by seq
 pub const RING_LEN: u64 = 256;
 pub const HDR_COUNTS: u64 = 0x200; // u32 per checkpoint: entries
@@ -309,6 +310,25 @@ pub fn tail_lines(text: &str, n: usize) -> &str {
         }
     }
     &text[cut + 1..]
+}
+
+/// Goes in front of a checkpoint trampoline on a function that runs often (a timer path): once the tsc passes the
+/// deadline at area + HDR_DEADLINE it runs the reset routine for hook `id`, else falls through with every register
+/// kept. The loader writes u64::MAX there when no timed reset is wanted.
+/// The checkpoint the timed reset rides on: it runs on every timer interrupt, on every cpu.
+pub const TIMED_RESET_CHECKPOINT: &str = "_timer_resync_deadlines";
+
+pub fn timed_reset_prefix(tramp_pa: u64, id: u8, area_pa: u64) -> Vec<u8> {
+    let mut c: Vec<u8> = alloc::vec![0x50, 0x52, 0x0f, 0x31]; // push rax; push rdx; rdtsc
+    c.extend([0x48, 0xc1, 0xe2, 0x20, 0x48, 0x09, 0xd0]); // shl rdx, 32; or rax, rdx
+    c.extend([0x48, 0x3b, 0x05]); // cmp rax, [rip+deadline]
+    let r = rel32(tramp_pa + c.len() as u64 + 4, area_pa + HDR_DEADLINE);
+    c.extend(r);
+    c.extend([0x5a, 0x58]); // pop rdx; pop rax (flags survive)
+    let reset = reset_tramp(tramp_pa + c.len() as u64 + 2, id, area_pa);
+    c.extend([0x72, reset.len() as u8]); // jb past the reset
+    c.extend(reset);
+    c
 }
 
 /// Reset routine for hook `id` (1-based), reached by a 5-byte `jmp` at the hooked function so even tiny functions keep

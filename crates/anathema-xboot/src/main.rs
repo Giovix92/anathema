@@ -32,7 +32,7 @@ mod uefi_app {
     use anathema_xboot::macho::find_symbols;
     use anathema_xboot::report::{
         after_call_tramp, checkpoint_site, checkpoint_tramp, prologue_len, reset_tramp, sanitize, tail_lines, CHECKPOINTS, HDR_COUNTS, HDR_HOOKED,
-        HDR_RING, HDR_SEQ, HDR_TRAMPS, MAX_CHECKPOINTS, RESET_HOOKS, RING_LEN,
+        HDR_DEADLINE, HDR_RING, HDR_SEQ, HDR_TRAMPS, timed_reset_prefix, TIMED_RESET_CHECKPOINT, MAX_CHECKPOINTS, RESET_HOOKS, RING_LEN,
     };
     use core::fmt::Write;
     use anathema_xboot::patches::{
@@ -864,12 +864,15 @@ mod uefi_app {
         //   R<va>   reset there: machine reboots = it got that far; the next start saves the kernel's log
         //   P<va>   ud2 there, to test the panic path
         //   L<n>    spin at loader stage n after boot services are gone
+        //   T<secs> report mode: warm reset that many seconds after the jump to the kernel, from the timer path, so
+        //           a run that hangs without panicking still leaves its kernel log for the next start
         let stop_text: String = fs
             .read(cstr16!("\\anathema\\xstop"))
             .ok()
             .and_then(|b| String::from_utf8(b).ok())
             .unwrap_or_default();
         let mut stop_stage: u8 = 0;
+        let mut timed_secs: u64 = 0;
         // B<va>=<hex bytes>: write those bytes over kernel code at va (up to 16), after every other patch
         let mut byte_patches: Vec<(u64, Vec<u8>)> = Vec::new();
         let mut stops: Vec<(u64, u8)> = Vec::new();
@@ -877,6 +880,10 @@ mod uefi_app {
             let (kind, hex) = match t.as_bytes()[0] {
                 b'L' => {
                     stop_stage = t[1..].parse().unwrap_or(0);
+                    continue;
+                }
+                b'T' => {
+                    timed_secs = t[1..].parse().unwrap_or(0);
                     continue;
                 }
                 b'B' => {
@@ -925,6 +932,7 @@ mod uefi_app {
         let mut cp_status: Vec<&str> = alloc::vec!["report mode off"; CHECKPOINTS.len()];
         let mut tramps: Vec<u8> = Vec::new();
         let mut cp_sites: Vec<(usize, u64, Vec<u8>, Vec<u8>)> = Vec::new();
+        let mut timed_placed = false;
         if report_mode {
             let mut hooks: Vec<(u64, u8)> = Vec::new();
             for (name, va) in RESET_HOOKS.iter().zip(find_symbols(&kernel_file, RESET_HOOKS)) {
@@ -935,6 +943,8 @@ mod uefi_app {
             }
             hooks.extend(stops.drain(..));
             stops = hooks;
+            // the timed reset takes the reset id after every R hook and token
+            let timed_id = (stops.iter().filter(|s| s.1 == b'R').count() + 1) as u8;
             for (i, va) in find_symbols(&kernel_file, CHECKPOINTS).into_iter().enumerate().take(MAX_CHECKPOINTS) {
                 let Some(pa) = va.and_then(|v| v.checked_sub(KBASE)) else {
                     cp_status[i] = "symbol not found";
@@ -949,7 +959,9 @@ mod uefi_app {
                     continue;
                 };
                 let tramp_pa = LOG_AREA_PA + HDR_TRAMPS + tramps.len() as u64;
-                let t = checkpoint_tramp(tramp_pa, pa, &code[..len], (i + 1) as u8, LOG_AREA_PA);
+                let timed = timed_secs != 0 && !timed_placed && CHECKPOINTS[i] == TIMED_RESET_CHECKPOINT;
+                let mut t = if timed { timed_reset_prefix(tramp_pa, timed_id, LOG_AREA_PA) } else { Vec::new() };
+                t.extend(checkpoint_tramp(tramp_pa + t.len() as u64, pa, &code[..len], (i + 1) as u8, LOG_AREA_PA));
                 if HDR_TRAMPS + (tramps.len() + t.len()) as u64 > LOG_HDR_LEN {
                     cp_status[i] = "no room left for its trampoline";
                     continue;
@@ -957,8 +969,15 @@ mod uefi_app {
                 tramps.extend(t);
                 cp_sites.push((i, pa, code[..len].to_vec(), checkpoint_site(pa, len, tramp_pa)));
                 cp_status[i] = "another loader patch already changed its start";
+                timed_placed |= timed;
             }
             println!("report mode: {} checkpoints, {} panic reset hooks", cp_sites.len(), report_hook_names.len());
+            if timed_secs != 0 {
+                match timed_placed {
+                    true => println!("stop: T warm reset {} s after the kernel starts (on {})", timed_secs, TIMED_RESET_CHECKPOINT),
+                    false => println!("stop: T not placed ({} is not hooked)", TIMED_RESET_CHECKPOINT),
+                }
+            }
         }
         // A tokens: checkpoints right after a `call rel32` returns, numbered after CHECKPOINTS
         let mut extra_names: Vec<String> = Vec::new();
@@ -976,7 +995,7 @@ mod uefi_app {
                 _ => println!("stop: A at {:#x} not placed (no call there, or no room)", pa),
             }
         }
-        let reset_names: Vec<String> = stops
+        let mut reset_names: Vec<String> = stops
             .iter()
             .filter(|s| s.1 == b'R')
             .enumerate()
@@ -985,6 +1004,9 @@ mod uefi_app {
                 None => alloc::format!("xstop R token at kernel pa {:#x}", s.0),
             })
             .collect();
+        if timed_placed {
+            reset_names.push(alloc::format!("xstop T token: timed reset {} s after the kernel started", timed_secs));
+        }
         // R tokens: a 5-byte jmp at the function into a reset routine in the log area, so short functions keep their
         // neighbours intact (a longer inline stub once overwrote panic-path code after the 16-byte PEHaltRestart)
         let mut r_sites: Vec<(u64, Vec<u8>)> = Vec::new();
@@ -1394,6 +1416,13 @@ mod uefi_app {
                 let r32 = |pa: u64| core::ptr::read_volatile(pa as *const u32);
                 core::ptr::write_bytes(LOG_AREA_PA as *mut u8, 0, LOG_AREA_LEN as usize);
                 core::ptr::copy_nonoverlapping(LOG_AREA_MAGIC.as_ptr(), LOG_AREA_PA as *mut u8, 8);
+                // the timed reset's deadline; u64::MAX (never) unless a T token placed it
+                let deadline = if timed_placed {
+                    core::arch::x86_64::_rdtsc().saturating_add(timed_secs.saturating_mul(tsc_ratio as u64 * 100_000_000))
+                } else {
+                    u64::MAX
+                };
+                core::ptr::write_volatile((LOG_AREA_PA + HDR_DEADLINE) as *mut u64, deadline);
                 if r32(MSGBUF_PA) == MSG_MAGIC {
                     core::ptr::write_volatile((MSGBUF_PA + 4) as *mut u32, LOG_RING_LEN as u32);
                     core::ptr::write_volatile((MSGBUF_PA + 16) as *mut u64, KBASE + LOG_AREA_PA + LOG_HDR_LEN);

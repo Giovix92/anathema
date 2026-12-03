@@ -335,3 +335,10 @@ and turns the USB SMIs off. It prints each controller's registers before and aft
   forever for "EC" and then for AppleSMC. `patch_bus_power_no_ec` sends it down its no-EC path ("no SMCEC device",
   start fails, as in QEMU). In the 25G342/26B131 KDKs only AppleACPIPlatform, AppleACPIEC, IOUSBHostFamily and
   AppleBusPowerController mention PNP0C09, so this should be the last of these EC waits.
+- With all three patched, USB works (mouse, the stick at 480 Mbps), both NVMe disks show partitions, the root
+  volume mounts (`hfs: mounted macOS Base System`) and launchd starts. `ignite() returned 25` (no preboot volume)
+  also shows in QEMU and is harmless. After the dyld line nothing else appeared in 10 minutes; QEMU turns graphical
+  about 100 s in. The stick is slow under macOS (10-20 s per SCSI step, one MODE_SENSE_06 timeout).
+- To see past that without serial: xstop token `T<secs>` (`tuf-esp.ps1 -Timed <secs>`) warm-resets that long
+  after the kernel starts, from a prefix on the `_timer_resync_deadlines` checkpoint that compares the tsc with a
+  deadline the loader writes at log area + 0x28. A hang that never panics then still leaves its log for `-Get`.

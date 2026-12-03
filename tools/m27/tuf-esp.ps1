@@ -3,18 +3,20 @@
 #            service-plane dump (io=0x1000 in xargs.txt), so the next boot saves the whole kernel log
 #   -Normal  back to the normal boot args, no xstop
 #   -Loader  copy the loader from D:\anathema-cache\xcp-m27\BOOTX64.EFI to \EFI\BOOT\BOOTX64.EFI
+#   -Timed N warm reset N seconds after the kernel starts (\anathema\xstop T token, report mode), so a run that
+#            hangs without panicking still leaves its kernel log for -Get; -Timed 0 removes it
 #   -Get     copy report.txt, kernel-prev.log and boot.log to D:\anathema-cache\tuf-report\<time>
 # Usage: powershell -ExecutionPolicy Bypass -File D:\anathema-cache\tuf-esp.ps1 -Get
 # It needs administrator rights. Started from a normal PowerShell it asks for them (UAC), waits for the elevated
 # copy and prints its output; that output is also kept in D:\anathema-cache\tuf-esp-last.log.
-param([switch]$Diag, [switch]$Normal, [switch]$Get, [switch]$Loader)
+param([switch]$Diag, [switch]$Normal, [switch]$Get, [switch]$Loader, [int]$Timed = -1)
 $ErrorActionPreference = 'Stop'
 $cache = 'D:\anathema-cache'
 $log = "$cache\tuf-esp-last.log"
 
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) {
-    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"") + @($PSBoundParameters.Keys | ForEach-Object { "-$_" })
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"") + @($PSBoundParameters.GetEnumerator() | ForEach-Object { if ($_.Value -is [switch]) { "-$($_.Key)" } else { "-$($_.Key)"; "$($_.Value)" } })
     if (Test-Path $log) { Remove-Item $log }
     try {
         $p = Start-Process powershell -Verb RunAs -ArgumentList $argList -Wait -PassThru -WindowStyle Hidden
@@ -67,6 +69,14 @@ $body = {
             if (Test-Path "$a\xstop") { Remove-Item "$a\xstop" }
             Copy-Item "$cache\xa-tuf.txt" "$a\xargs.txt" -Force
             'normal boot args, no xstop'
+        }
+        if ($Timed -gt 0) {
+            Set-Content -NoNewline -Encoding ascii "$a\xstop" "T$Timed"
+            if (-not (Test-Path "$a\xreport")) { New-Item -ItemType File "$a\xreport" | Out-Null }
+            "timed warm reset $Timed s after the kernel starts"
+        } elseif ($Timed -eq 0) {
+            if (Test-Path "$a\xstop") { Remove-Item "$a\xstop" }
+            'timed reset off'
         }
         Get-ChildItem $a | Format-Table Name, Length, LastWriteTime -AutoSize | Out-String
     } finally {

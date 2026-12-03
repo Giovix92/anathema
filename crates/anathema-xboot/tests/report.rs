@@ -112,3 +112,25 @@ fn after_call_trampoline_calls_records_and_returns() {
     assert_eq!(rel(&t, t.len() - 4, tramp), site + 5); // back behind the call
     assert!(after_call_tramp(tramp, site, &[0x90; 5], 1, 0x300_0000).is_none());
 }
+
+#[test]
+fn timed_reset_prefix_checks_the_deadline_then_resets() {
+    use anathema_xboot::report::{timed_reset_prefix, CHECKPOINTS, HDR_DEADLINE, TIMED_RESET_CHECKPOINT};
+    assert!(CHECKPOINTS.contains(&TIMED_RESET_CHECKPOINT));
+    let (area, tramp, id) = (0x300_0000u64, 0x300_0900u64, 7u8);
+    let c = timed_reset_prefix(tramp, id, area);
+    // push rax; push rdx; rdtsc; shl rdx, 32; or rax, rdx; cmp rax, [rip+d]
+    assert_eq!(&c[..14], &[0x50, 0x52, 0x0f, 0x31, 0x48, 0xc1, 0xe2, 0x20, 0x48, 0x09, 0xd0, 0x48, 0x3b, 0x05]);
+    let d = i32::from_le_bytes(c[14..18].try_into().unwrap()) as i64;
+    assert_eq!((tramp as i64 + 18 + d) as u64, area + HDR_DEADLINE);
+    assert_eq!(&c[18..20], &[0x5a, 0x58]); // pop rdx; pop rax
+    assert_eq!(c[20], 0x72); // jb over the reset, to the end of the prefix
+    assert_eq!(22 + c[21] as usize, c.len());
+    // the reset itself: mov byte [rip+marker], id with the marker at area + 16
+    let r = &c[22..];
+    assert_eq!(&r[..2], &[0xc6, 0x05]);
+    let m = i32::from_le_bytes(r[2..6].try_into().unwrap()) as i64;
+    assert_eq!((tramp as i64 + 22 + 7 + m) as u64, area + 16);
+    assert_eq!(r[6], id);
+    assert_eq!(&r[r.len() - 2..], &[0xeb, 0xfe]);
+}
