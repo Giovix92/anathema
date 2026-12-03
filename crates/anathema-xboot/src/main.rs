@@ -1208,9 +1208,38 @@ mod uefi_app {
             release_xhci_ownership()
         };
         print!("{}", usb_note);
+        // pre-boot dma protection leaves the amd iommu on; macos has no driver for it and its msis get dropped
+        let keep_iommu = fs.read(cstr16!("\\anathema\\xkeepiommu")).is_ok();
+        let mut iommu_note = String::new();
+        let mut iommu_bases: Vec<u64> = Vec::new();
+        for at in xsdt_tables() {
+            let t = unsafe { acpi_table(at) };
+            if t.len() >= 4 && &t[..4] == b"IVRS" {
+                let (ivinfo, bases) = anathema_xboot::iommu::parse_ivrs(t);
+                let _ = writeln!(iommu_note, "iommu: ivinfo {:#x}, pre-boot dma protection {}", ivinfo, anathema_xboot::iommu::preboot_dma_protection(ivinfo));
+                iommu_bases = bases;
+            }
+        }
+        for &b in &iommu_bases {
+            let ctl = unsafe { core::ptr::read_volatile((b + anathema_xboot::iommu::CONTROL) as *const u64) };
+            let sts = unsafe { core::ptr::read_volatile((b + anathema_xboot::iommu::STATUS) as *const u64) };
+            let _ = writeln!(
+                iommu_note,
+                "iommu at {:#x}: control {:#x} (enabled {}), status {:#x}, {}",
+                b, ctl, ctl & anathema_xboot::iommu::CONTROL_IOMMU_EN != 0, sts,
+                if keep_iommu { "kept (\\anathema\\xkeepiommu)" } else { "turned off after exit" }
+            );
+        }
+        if iommu_note.is_empty() {
+            iommu_note.push_str("iommu: no IVRS table\n");
+        }
+        if keep_iommu {
+            iommu_bases.clear();
+        }
+        print!("{}", iommu_note);
         let blog = alloc::format!(
-            "anathema-xboot boot log\nprevious boot trail: {}\nprevious kernel log: {} bytes\ncommand line: {}\n{}\nkernel entry {:#x}\nstops (pa, J/R/P/A): {:x?} stage L{}\n{}{}leaving boot services next\n",
-            prev_trail, prev_log.len(), args, fb_note, kern.entry_pa, stops, stop_stage, usb_note, hw
+            "anathema-xboot boot log\nprevious boot trail: {}\nprevious kernel log: {} bytes\ncommand line: {}\n{}\nkernel entry {:#x}\nstops (pa, J/R/P/A): {:x?} stage L{}\n{}{}{}leaving boot services next\n",
+            prev_trail, prev_log.len(), args, fb_note, kern.entry_pa, stops, stop_stage, usb_note, iommu_note, hw
         );
         let _ = fs.write(cstr16!("\\anathema\\boot.log"), blog.as_bytes());
         println!("leaving boot services (pausing 4 s)");
@@ -1226,6 +1255,11 @@ mod uefi_app {
             PE_KPUTC_PA,
         );
         let mmap = unsafe { boot::exit_boot_services(Some(MemoryType::LOADER_DATA)) };
+        // firmware dma is over now: turn the iommu off so device dma and msis reach memory and the cpus untranslated
+        for &b in &iommu_bases {
+            let reg = (b + anathema_xboot::iommu::CONTROL) as *mut u64;
+            unsafe { core::ptr::write_volatile(reg, core::ptr::read_volatile(reg) & !anathema_xboot::iommu::CONTROL_IOMMU_EN) };
+        }
         probe(1);
         let raw = mmap.buffer();
         let meta = mmap.meta();
