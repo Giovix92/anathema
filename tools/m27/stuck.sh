@@ -1,6 +1,6 @@
 #!/bin/sh
 # Stacks of the daemons stuck in uninterruptible wait in Recovery (mDNSResponder, timed): what they are
-# waiting on in the kernel. Writes stuck*.txt, sample-*.txt and spin-*.txt next to this script, on the stick.
+# waiting on in the kernel. Also checks kern.bootuuid and runs the installer with its log on stderr. Writes stuck*.txt, sample-*.txt and spin-*.txt next to this script, on the stick.
 # Recovery Terminal:  mkdir /tmp/e   then   mount_msdos /dev/disk1s1 /tmp/e   then   sh /tmp/e/anathema/stuck.sh
 
 cd "$(dirname "$0")" || exit 1
@@ -18,6 +18,14 @@ limited() {
 }
 
 ps -axww -o pid,user,stat,wchan,time,command > stuck-ps.txt 2>&1
+# /chosen/boot-uuid from the loader (boot-uuid= in xargs.txt): without it kern.bootuuid is missing and daemons
+# that read it (AppSSODaemon, on 27) fail
+{
+  echo "== kern.bootuuid: $(sysctl -n kern.bootuuid 2>&1)"
+  echo "== hw.model: $(sysctl -n hw.model 2>&1)"
+  ioreg -p IODeviceTree -n chosen -d 1 -l 2>&1 | grep -i 'boot-uuid'
+  echo
+} > stuck.txt
 for n in mDNSResponder timed; do
   p=$(ps -axo pid=,comm= | awk -v n="/$n" 'substr($2, length($2) - length(n) + 1) == n { print $1; exit }')
   echo "stuck: $n pid $p"
