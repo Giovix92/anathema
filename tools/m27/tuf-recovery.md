@@ -476,3 +476,16 @@ and turns the USB SMIs off. It prints each controller's registers before and aft
   (NUL-padded). Build: `EXT_FIRST="<ext> <ext_ent>" mkkc.sh` with the same roots and `--strip`. Same 69 kexts
   at the same addresses as before. 60 bytes change, all inside those four kexts. The xHCI interrupter
   signatures still match. On the stick as `kc-input-ent.bin` (sha256 aaec8ede4bd82089).
+- Run 2026-12-04 03:35 with the shim and with `xnousbhandoff` + `xkeepiommu`: Recovery boots from the USB-A stick
+  and USB works, so on the TUF neither the xHCI handoff nor the IOMMU shutdown is needed (the Type-C SMC wait was
+  the real blocker). The trackpad buttons work, the pointer still does not move.
+- Dumps from the Recovery Terminal (`ioreg -lw0`, `dmesg`; the ESP mounted with `mount_msdos`, `diskutil mount`
+  failed; `log show` did not run) show the real cause: VoodooInput 1.1.6's simulator reports `ProductID = 641`
+  (the MacBook SPI trackpad), but VoodooI2C 2.9.1's "Custom MT2 Personality" only lists 628. On a normal Tahoe
+  system Apple's own "Mac SPI MT - TopCase - 641" personality takes it, but that one is in AppleTopCaseDriverV2,
+  whose plist is 1.6 MB, so it does not fit the KC. Without a match, VoodooI2CHID's generic `IOHIDEventDriver`
+  (Transport = I2C, score 1300) took the simulated trackpad, so only buttons and relative motion came out.
+- Fix: the "Custom MT2 Personality" in `input-kexts/ext/VoodooI2C.kext` is now a copy of Apple's 641 personality
+  (ProductIDArray [641], BuildAMDWithMTInit, HIDServiceSupport false, InterfaceAvailableOnDeviceReadyNotification,
+  no IOCFPlugInTypes) with VoodooI2C's IOProbeScore 9999. Same layout; plist 492 KB of the 512 KB reserve. On the
+  stick as `kc-input-mt.bin` (sha256 6d624655f87c2769).
