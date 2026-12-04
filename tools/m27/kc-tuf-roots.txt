@@ -1,0 +1,9 @@
+as.acidanthera.voodoo.driver.PS2Controller
+as.acidanthera.voodoo.driver.PS2Keyboard
+me.kishorprins.VoodooInput
+com.alexandred.VoodooI2CServices
+org.coolstar.VoodooGPIO
+com.alexandred.VoodooI2C
+com.alexandred.VoodooI2CHID
+com.apple.driver.AppleTopCaseHIDEventDriver
+com.insanelymac.RealtekRTL8111
