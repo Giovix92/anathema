@@ -11,6 +11,7 @@
 </p>
 
 <p align="center">
+  <a href="#this-fork-real-hardware-asus-tuf-a15"><b>TUF A15</b></a> ·
   <a href="#where-it-stands"><b>Status</b></a> ·
   <a href="#how-it-works"><b>How it works</b></a> ·
   <a href="#build-and-test"><b>Build</b></a> ·
@@ -36,6 +37,44 @@ The native path runs Apple's Intel (x86_64) kernel and userspace directly. **It 
 
 > [!WARNING]
 > **This is fully vibe coded.** Every line was written by an AI (Claude Code) under human direction. It has bugs, it has not been audited, and a lot of it was found by trial and error against a real macOS kernel. Read it as a research log that happens to work.
+
+## This fork: real hardware (ASUS TUF A15)
+
+<sub>Updated 2026-12-04. This fork's `main` is the `m27-tuf` branch: upstream's `main` and `m27-userspace` plus the work below. Fixes go upstream as separate pull requests; everything from "Where it stands" on is upstream's text.</sub>
+
+Apple's x86_64 Tahoe recovery (BaseSystem 25G83) runs on the macOS 27.2 kernel on an **ASUS TUF Gaming A15 FA507NU** (Ryzen 7 7735HS, 8 cores / 16 threads), booted from a USB stick with our loader. No QEMU.
+
+| On the TUF A15 | |
+| --- | :---: |
+| Own UEFI loader, kext collection, launchd and Apple's daemons | ✅ |
+| All 16 threads, no `cpus=1` | ✅ |
+| Recovery UI (Language Chooser, main menu) | ✅ |
+| Internal keyboard (PS/2) and trackpad (I2C HID, pointer and multitouch) | ✅¹ |
+| Ethernet (Realtek RTL8168): DHCP, ping, HTTPS by IP address | ✅¹ |
+| DNS, so Safari | ❌ |
+| Installer | ❌ |
+| GPU acceleration | ❌ |
+| Wi-Fi (MediaTek MT7921) | ➖ |
+
+<sub>✅ works · ❌ not yet · ➖ no macOS driver exists · ¹ third-party kexts linked into the collection: VoodooPS2Controller 2.3.7, VoodooI2C 2.9.1, RealtekRTL8111 3.0.0 (`tools/m27/mkkc-tuf.sh`)</sub>
+
+What this fork adds, in the loader unless noted:
+
+* **Boot report for machines without a serial port**: `serial=` is dropped when there is no COM1, the previous run's kernel log is read back from RAM, `boot.log` is written to the stick, and a timed warm reset (`\anathema\xstop`, `T<seconds>`) keeps the log of a hang that never panics. Upstream PRs #26 and #27.
+* **AMD with more than one CPU**: the topology divide-by-zero fix from upstream PR #25.
+* **USB on a PC**: the Type-C host resources probe and `AppleBusPowerController` no longer wait forever for an SMC or EC, `AppleUSBXHCI` transfer events go to interrupter 0, the xHCI controllers are taken from the firmware and an AMD IOMMU the firmware left on is turned off.
+* **Kext collection** (`anathema-kc`): reserved vtable slots filled from the parent class (upstream PR #35) and a 2 MB prelink plist reserve.
+* **A Mac identity for the installer**: `\anathema\xboardid` (`board-id model`, e.g. `Mac-E1008331FDC96864 MacBookPro16,1`) puts the board-id on the device tree root and renames the system and baseboard products in a copy of the SMBIOS tables, which AppleSMBIOS reads.
+* **`/chosen/boot-uuid`** from the `boot-uuid=` boot argument (from upstream's `m27-userspace`), so `kern.bootuuid` exists.
+* **Tools for the stick on Windows** (`tools/m27`): `write-tuf-stick.ps1` writes the image, `tuf-esp.ps1` swaps the loader, kext collection, boot args and identity and copies the logs back, and `dump.sh` and `stuck.sh` collect diagnostics from the Recovery Terminal.
+
+Open on the TUF:
+
+* The installer says "macOS Tahoe cannot be installed on this computer" even with a supported Mac identity (`hw.model` reads MacBookPro16,1). It is not the board check: the launcher cannot load its `IA.bundle` plugin, and the reason goes to a log that nothing collects in this recovery.
+* `mDNSResponder` and `timed` hang in an uninterruptible wait from boot, so name lookups fail (the router itself answers DNS) and Safari opens nothing.
+* A 30 s IORTC wait and an 8 s ACPI stall slow the boot; the clock is read as UTC while Windows keeps local time.
+
+The notes, run by run: [tools/m27/tuf-recovery.md](tools/m27/tuf-recovery.md).
 
 ## Where it stands
 

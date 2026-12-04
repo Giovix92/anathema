@@ -521,3 +521,23 @@ and turns the USB SMIs off. It prints each controller's registers before and aft
   has no loss (Recovery's menu bar has no wired icon). Safari still cannot open pages and the installer still says
   the Mac is not supported; next run saves `/var/log/install.log`, DNS and curl output. The RTC reads as UTC but
   Windows keeps local time, so the clock is one hour ahead (one earlier boot read the year as 2027).
+
+### SMBIOS identity, the installer plugin, the stuck DNS daemons (2026-12-04, afternoon)
+
+- The device tree board-id alone was not enough: AppleSMBIOS replaces the root's `board-id` and `model` with the
+  SMBIOS baseboard (type 2) and system (type 1) product names. `\anathema\xboardid` now takes `board-id model`;
+  the loader copies the SMBIOS tables into ACPI-reclaim memory below 4 GB, appends the new names as strings of
+  the type 1 and type 2 structures, writes new 2.x and 3.x entry points, and points the SMBIOS and SMBIOS3
+  configuration table entries at the copy (`crates/anathema-xboot/src/smbios.rs`). Run 15:57: `hw.model`
+  MacBookPro16,1, `board-id` Mac-E1008331FDC96864.
+- The installer still refuses. The launcher (`Install macOS Tahoe.app/Contents/MacOS`, InstallAssistant 532)
+  checks the OS version, NFS and Rosetta, then `_beginIA` loads `Contents/PlugIns/IA.bundle` and asks for its
+  principal class. When that returns nil it shows "%@ cannot be installed on this computer". So the refusal is
+  the plugin failing to load, not the board check. The reason goes to NSLog, which is lost here (no logd job).
+  `stuck.sh` runs the launcher with `CFLOG_FORCE_STDERR=1` to catch it.
+- DNS: `dig` against the router (192.168.1.1) answers, and `curl https://1.1.1.1` completes TLS, so the network
+  is fine. `mDNSResponder` (launchd label `com.apple.mDNSResponder.reloaded`) and `timed` sit in state `Us`
+  (uninterruptible) from boot and survive `kill -9`. dmesg has "necp_session_open: Only platform-signed binaries
+  can open NECP sessions", a suspect, not confirmed. `stuck.sh` saves their kernel stacks (sample, spindump).
+- Upstream's `/chosen/boot-uuid` (from `m27-userspace`) is now in this branch: without it `kern.bootuuid` does
+  not exist, which broke AppSSODaemon on the macOS 27 root. `stuck.sh` reports whether Recovery has it.
