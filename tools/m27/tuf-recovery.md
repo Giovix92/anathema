@@ -453,3 +453,15 @@ and turns the USB SMIs off. It prints each controller's registers before and aft
 - The loader now refuses a kext collection that would reach the log area at 48 MB (this one ends near 42.6 MB).
 - On the stick (`tuf-esp.ps1 -Loader -Kc kc-input.bin`, normal boot args plus `-vi2c-force-polling`, which makes
   VoodooI2C poll the trackpad unless its ACPI device has a plain APIC interrupt): to be tested.
+- Run 2026-12-04 00:30 (no-root args, `-vi2c-force-polling`, T60): VoodooI2C starts on all three AMDI0010
+  controllers, finds ASUP1205 (TPD2), ITE5570 (SMKB) and the PS8830 retimers, polls them, and
+  VoodooI2CPrecisionTouchpadHIDEventDriver puts ASUP1205 into Precision Touchpad mode without error. The PS/2
+  keyboard works in Recovery. The "Magic Trackpad 2 Could not parse multitouch elements" lines come from the
+  VoodooInput simulator device and are harmless. What was missing: VoodooI2C's "Custom MT2 Personality" hands the
+  simulated Magic Trackpad 2 to `AppleMultitouchTrackpadHIDEventDriver` (AppleTopCaseHIDEventDriver), which was
+  not in the collection, so a plain IOHIDEventDriver took it and no pointer events came out.
+- Added `com.apple.driver.AppleTopCaseHIDEventDriver` (pulls in AppleMultitouchDriver, AppleInputDeviceSupport,
+  IOSlaveProcessor; all 25G342) with `--strip com.apple.driver.AppleTopCaseHIDEventDriver:IOKitPersonalities`:
+  its own 16 personalities (123 KB, Apple USB/SPI keyboards and trackpads) push the prelink plist past the
+  512 KB reserve (466 KB before, 479 KB now). The VoodooI2C personality carries the match. Roots are in
+  `D:nathema-cache\input-kextsoots.txt`. The block now ends at 0x2afa000, 5 MB below the log area.
