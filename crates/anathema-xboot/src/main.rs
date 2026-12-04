@@ -42,7 +42,7 @@ mod uefi_app {
     use uefi::fs::FileSystem;
     use uefi::mem::memory_map::MemoryMap;
     use uefi::prelude::*;
-    use uefi::{cstr16, println};
+    use uefi::{cstr16, print, println};
 
     #[target_feature(enable = "rdrand")]
     unsafe fn rdrand64() -> u64 {
@@ -71,6 +71,123 @@ mod uefi_app {
     unsafe fn acpi_table(at: u64) -> &'static [u8] {
         let len = core::ptr::read_unaligned((at + 4) as *const u32) as usize;
         core::slice::from_raw_parts(at as *const u8, len.min(0x40_0000))
+    }
+
+    /// The XSDT's table entries, from the ACPI 2.0 root pointer in the system table.
+    fn xsdt_tables() -> Vec<u64> {
+        let Some(st) = uefi::table::system_table_raw() else { return Vec::new() };
+        const ACPI20: [u8; 16] = [
+            0x71, 0xe8, 0x68, 0x88, 0xf1, 0xe4, 0xd3, 0x11, 0xbc, 0x22, 0x00, 0x80, 0xc7, 0x3c,
+            0x88, 0x81,
+        ];
+        unsafe {
+            let src = st.as_ptr() as *const u8;
+            let n = core::ptr::read_unaligned(src.add(104) as *const u64) as usize;
+            let cfg = core::ptr::read_unaligned(src.add(112) as *const u64) as *const u8;
+            let mut rsdp = 0u64;
+            for i in 0..n.min(64) {
+                let e = cfg.add(i * 24);
+                if core::slice::from_raw_parts(e, 16) == ACPI20 {
+                    rsdp = core::ptr::read_unaligned(e.add(16) as *const u64);
+                }
+            }
+            if rsdp == 0 || *((rsdp + 15) as *const u8) < 2 {
+                return Vec::new();
+            }
+            let xsdt = acpi_table(core::ptr::read_unaligned((rsdp + 24) as *const u64));
+            xsdt.get(36..).unwrap_or(&[]).chunks_exact(8).map(|e| u64::from_le_bytes(e.try_into().unwrap())).collect()
+        }
+    }
+
+    /// Takes every xHCI controller from the firmware (USB Legacy Support handoff, SMIs off), like OpenCore's
+    /// ReleaseUsbOwnership. Returns one line per controller for the screen and boot.log.
+    fn release_xhci_ownership() -> String {
+        use anathema_xboot::xhci_handoff::*;
+        use core::fmt::Write;
+        let mut out = String::new();
+        let mut windows = Vec::new();
+        for at in xsdt_tables() {
+            let t = unsafe { acpi_table(at) };
+            if t.len() >= 4 && &t[..4] == b"MCFG" {
+                windows = parse_mcfg(t);
+            }
+        }
+        if windows.is_empty() {
+            return String::from("xhci: no MCFG table, ownership left alone\n");
+        }
+        let r32 = |a: u64| unsafe { core::ptr::read_volatile(a as *const u32) };
+        let w8 = |a: u64, v: u8| unsafe { core::ptr::write_volatile(a as *mut u8, v) };
+        let w32 = |a: u64, v: u32| unsafe { core::ptr::write_volatile(a as *mut u32, v) };
+        for w in windows.iter().filter(|w| w.segment == 0) {
+            for bus in w.bus_start..=w.bus_end {
+                for dev in 0..32u8 {
+                    for func in 0..8u8 {
+                        let cfg = w.base + ecam_offset(bus, dev, func);
+                        let id = r32(cfg);
+                        if id & 0xffff == 0xffff {
+                            if func == 0 {
+                                break;
+                            }
+                            continue;
+                        }
+                        let multi = (r32(cfg + 0xc) >> 16) & 0x80 != 0;
+                        if r32(cfg + 8) >> 8 == XHCI_CLASS {
+                            let _ = write!(out, "xhci {:02x}:{:02x}.{} {:04x}:{:04x}: ", bus, dev, func, id & 0xffff, id >> 16);
+                            let cmd = r32(cfg + 4) & 0xffff;
+                            let base = bar0_base(r32(cfg + 0x10), r32(cfg + 0x14));
+                            match base {
+                                Some(b) if cmd & 2 != 0 => {
+                                    let caplen = (r32(b) & 0xff) as u64;
+                                    let hcc1 = r32(b + 0x10);
+                                    match find_ext_cap(hcc1, CAP_LEGACY, |o| r32(b + o)) {
+                                        Some(cap) => {
+                                            let before = r32(b + cap);
+                                            let mut how = "not bios owned";
+                                            if before & LEGSUP_BIOS_OWNED != 0 {
+                                                w8(b + cap + 3, 1);
+                                                how = "forced";
+                                                for ms in 0..1000u32 {
+                                                    if r32(b + cap) & LEGSUP_BIOS_OWNED == 0 {
+                                                        how = if ms == 0 { "released at once" } else { "released" };
+                                                        break;
+                                                    }
+                                                    boot::stall(1000);
+                                                }
+                                                if how == "forced" {
+                                                    w8(b + cap + 2, 0);
+                                                }
+                                            } else if before & LEGSUP_OS_OWNED == 0 {
+                                                w8(b + cap + 3, 1);
+                                            }
+                                            let ctl = r32(b + cap + 4);
+                                            w32(b + cap + 4, legctl_quiet(ctl));
+                                            let _ = writeln!(
+                                                out,
+                                                "legsup {:#010x} -> {:#010x} ({}), legctl {:#010x} -> {:#010x}, usbcmd {:#x} usbsts {:#x}",
+                                                before, r32(b + cap), how, ctl, r32(b + cap + 4), r32(b + caplen), r32(b + caplen + 4)
+                                            );
+                                        }
+                                        None => {
+                                            let _ = writeln!(out, "no legacy support capability, usbcmd {:#x} usbsts {:#x}", r32(b + caplen), r32(b + caplen + 4));
+                                        }
+                                    }
+                                }
+                                _ => {
+                                    let _ = writeln!(out, "memory decoding off or no bar (cmd {:#x}), left alone", cmd);
+                                }
+                            }
+                        }
+                        if func == 0 && !multi {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if out.is_empty() {
+            out.push_str("xhci: no controllers found\n");
+        }
+        out
     }
 
     // b550/a520 firmware declares cpus only as ACPI0007 devices under \_SB.PLTF, macos needs Processor objects.
@@ -738,9 +855,16 @@ mod uefi_app {
                 ));
             }
         }
+        // firmware with legacy usb keeps the xhci controllers; AppleUSBXHCIPCI::start then never returns
+        let usb_note = if fs.read(cstr16!("\\anathema\\xnousbhandoff")).is_ok() {
+            String::from("xhci: handoff off (\\anathema\\xnousbhandoff)\n")
+        } else {
+            release_xhci_ownership()
+        };
+        print!("{}", usb_note);
         let blog = alloc::format!(
-            "anathema-xboot boot log\nprevious boot trail: {}\ncommand line: {}\n{}\nkernel entry {:#x}\n{}leaving boot services next\n",
-            prev_trail, args, fb_note, kern.entry_pa, hw
+            "anathema-xboot boot log\nprevious boot trail: {}\ncommand line: {}\n{}\nkernel entry {:#x}\n{}{}leaving boot services next\n",
+            prev_trail, args, fb_note, kern.entry_pa, usb_note, hw
         );
         let _ = fs.write(cstr16!("\\anathema\\boot.log"), blog.as_bytes());
         println!("leaving boot services (pausing 4 s)");
