@@ -489,3 +489,5 @@ and turns the USB SMIs off. It prints each controller's registers before and aft
   (ProductIDArray [641], BuildAMDWithMTInit, HIDServiceSupport false, InterfaceAvailableOnDeviceReadyNotification,
   no IOCFPlugInTypes) with VoodooI2C's IOProbeScore 9999. Same layout; plist 492 KB of the 512 KB reserve. On the
   stick as `kc-input-mt.bin` (sha256 6d624655f87c2769).
+- Result 2026-12-04: with `kc-input-mt.bin` the trackpad works in Recovery (pointer, buttons). Internal keyboard and
+  trackpad are both usable now.
