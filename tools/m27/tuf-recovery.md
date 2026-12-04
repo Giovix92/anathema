@@ -504,3 +504,15 @@ and turns the USB SMIs off. It prints each controller's registers before and aft
 - Collection `kc-input-eth.bin` (sha256 0aa22539b411bcae): 13.13 MB, ends at PA 0x2d22000, 2.87 MB below the log
   area; plist 487 KB of 2040 KB. Loader `xcp-m27/BOOTX64.EFI` sha256 6c780c1a3e2a18c1 (the previous one is kept
   as `BOOTX64-2e973816.EFI`).
+
+### "Cannot be installed on this computer" (2026-12-04)
+
+- Recovery's installer refused the TUF before downloading anything. It names the machine by `IODeviceTree:/`
+  `board-id` (or `VMM-x86_64` when `kern.hv_vmm_present` is set) and compares it with
+  `/System/Library/CoreServices/PlatformSupport.plist` on the BaseSystem: SupportedBoardIds Mac-E1008331FDC96864,
+  Mac-27AD2F918AE68F61, Mac-CFF7D910A743CAAF, Mac-AF89B6D9451A490B, Mac-5F9802EFE386AA28, Mac-A61BADE1FDAD7B05,
+  Mac-112818653D3AABFC, VMM-x86_64 (models MacBookPro16,1/16,2/16,4, MacPro7,1, iMac20,1/20,2). Without a T2 it
+  installs the `x86legacyap` way, as VMs and OpenCore machines do. The loader published no board-id at all.
+- The loader now reads `\anathema\xboardid` and puts that board ID on the device tree root (the model stays
+  `Anathema1,1`); boot.log and the screen show it. The TUF stick uses MacBookPro16,1's `Mac-E1008331FDC96864`
+  (`tuf-esp.ps1 -BoardId <id>`, `-BoardId off`). Loader sha256 916d3c547aa810f2.

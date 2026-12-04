@@ -1,4 +1,4 @@
-use anathema_xboot::dt::{build_device_tree, format_guid, node};
+use anathema_xboot::dt::{board_id_value, build_device_tree, format_guid, node};
 use anathema_xboot::macho::{
     fake_kc, parse_kernel, parse_xkc_header, patch_prelink_text_segment, rd32, rd64,
     CPU_TYPE_X86_64, KBASE, LC_FILESET_ENTRY, LC_SEGMENT_64, LC_UNIXTHREAD, MH_MAGIC_64, XKC_MAGIC,
@@ -263,7 +263,7 @@ fn serializes_device_tree_nodes_and_guids() {
 
     let seed = [0x5au8; 64];
     let sysid = [0x11u8; 16];
-    let dt = build_device_tree(&seed, &sysid, &[(acpi20, 0x7fff_1000)]);
+    let dt = build_device_tree(&seed, &sysid, &[(acpi20, 0x7fff_1000)], None);
     let mut dt_off = 0;
     let root = parse_dt_node(&dt, &mut dt_off);
     assert_eq!(dt_off, dt.len());
@@ -298,4 +298,33 @@ fn serializes_device_tree_nodes_and_guids() {
         root.children[2].props[1],
         ("platform-uuid".into(), sysid.to_vec())
     );
+}
+
+#[test]
+fn board_id_goes_on_the_root_node() {
+    let seed = [0u8; 64];
+    let sysid = [0u8; 16];
+    let plain = build_device_tree(&seed, &sysid, &[], None);
+    let mut off = 0;
+    let root = parse_dt_node(&plain, &mut off);
+    assert!(root.props.iter().all(|(n, _)| n != "board-id"));
+
+    let id = board_id_value(b"  Mac-E1008331FDC96864\r\n").unwrap();
+    assert_eq!(id, b"Mac-E1008331FDC96864\0".to_vec());
+    let dt = build_device_tree(&seed, &sysid, &[], Some(&id));
+    let mut off = 0;
+    let root = parse_dt_node(&dt, &mut off);
+    assert_eq!(off, dt.len());
+    assert!(root.props.contains(&("board-id".into(), b"Mac-E1008331FDC96864\0".to_vec())));
+    assert!(root.props.contains(&("model".into(), b"Anathema1,1\0".to_vec())));
+    assert_eq!(root.children.len(), 3);
+}
+
+#[test]
+fn board_id_value_rejects_junk() {
+    assert_eq!(board_id_value(b""), None);
+    assert_eq!(board_id_value(b"   \n"), None);
+    assert_eq!(board_id_value(b"Mac E100"), None);
+    assert_eq!(board_id_value(&[b'M'; 65]), None);
+    assert_eq!(board_id_value("Mac-é".as_bytes()), None);
 }

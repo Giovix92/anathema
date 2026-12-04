@@ -341,7 +341,7 @@ mod uefi_app {
         out
     }
 
-    fn device_tree() -> Vec<u8> {
+    fn device_tree(board_id: Option<&[u8]>) -> Vec<u8> {
         let seed = random_seed();
         let (sa, sb) = unsafe { (rdrand64(), rdrand64()) };
         let mut sysid = [0u8; 16];
@@ -362,7 +362,7 @@ mod uefi_app {
                 }
             }
         }
-        build_device_tree(&seed, &sysid, &cfg_tables)
+        build_device_tree(&seed, &sysid, &cfg_tables, board_id)
     }
 
     static mut CP_STORE_VA: u64 = 0;
@@ -1111,7 +1111,20 @@ mod uefi_app {
         if want_amd_patch {
             add_amd_cpu_ssdt(fs.read(cstr16!("\\anathema\\xacpiforce")).is_ok());
         }
-        let dt = device_tree();
+        // \anathema\xboardid: a supported Mac's board ID for the device tree root, so the macOS installer
+        // accepts the machine (it reads IODeviceTree:/ board-id; outside a VM nothing else names one)
+        let (board_id, board_note) = match fs.read(cstr16!("\\anathema\\xboardid")) {
+            Ok(d) => match anathema_xboot::dt::board_id_value(&d) {
+                Some(v) => {
+                    let note = alloc::format!("board-id: {}\n", String::from_utf8_lossy(&v[..v.len() - 1]));
+                    (Some(v), note)
+                }
+                None => (None, String::from("board-id: \\anathema\\xboardid is not a board id, left out\n")),
+            },
+            Err(_) => (None, String::new()),
+        };
+        print!("{}", board_note);
+        let dt = device_tree(board_id.as_deref());
         let boot_args_pa = base;
         let dt_pa = base + 0x1000;
         let mmap_pa = align_up(dt_pa + dt.len() as u64, 0x1000);
@@ -1362,8 +1375,8 @@ mod uefi_app {
         }
         print!("{}", iommu_note);
         let blog = alloc::format!(
-            "anathema-xboot boot log\nprevious boot trail: {}\nprevious kernel log: {} bytes\ncommand line: {}\n{}\nkernel entry {:#x}\nstops (pa, J/R/P/A): {:x?} stage L{}\n{}{}{}leaving boot services next\n",
-            prev_trail, prev_log.len(), args, fb_note, kern.entry_pa, stops, stop_stage, usb_note, iommu_note, hw
+            "anathema-xboot boot log\nprevious boot trail: {}\nprevious kernel log: {} bytes\ncommand line: {}\n{}\nkernel entry {:#x}\nstops (pa, J/R/P/A): {:x?} stage L{}\n{}{}{}{}leaving boot services next\n",
+            prev_trail, prev_log.len(), args, fb_note, kern.entry_pa, stops, stop_stage, board_note, usb_note, iommu_note, hw
         );
         let _ = fs.write(cstr16!("\\anathema\\boot.log"), blog.as_bytes());
         println!("leaving boot services (pausing 4 s)");

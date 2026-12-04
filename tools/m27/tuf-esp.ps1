@@ -9,11 +9,13 @@
 #   -Kc F    copy D:\anathema-cache\F to \anathema\xkc.bin (another kext collection), checked by hash
 #   -Fixes off|on  off: put \anathema\xnousbhandoff and \anathema\xkeepiommu on the stick, so the loader skips the
 #            xhci handoff and leaves the amd iommu on (to test whether they are needed); on: remove them
+#   -BoardId ID  write ID to \anathema\xboardid (a supported Mac's board-id on the device tree root, for the
+#            macOS installer's compatibility check); -BoardId off removes it
 #   -Get     copy report.txt, kernel-prev.log, boot.log and the Recovery Terminal dumps (dmesg.txt, ioreg.txt, hid.txt) to D:\anathema-cache\tuf-report\<time>
 # Usage: powershell -ExecutionPolicy Bypass -File D:\anathema-cache\tuf-esp.ps1 -Get
 # It needs administrator rights. Started from a normal PowerShell it asks for them (UAC), waits for the elevated
 # copy and prints its output; that output is also kept in D:\anathema-cache\tuf-esp-last.log.
-param([switch]$Diag, [switch]$Normal, [switch]$Get, [switch]$Loader, [int]$Timed = -1, [string]$ArgsFile = '', [string]$Kc = '', [ValidateSet('', 'off', 'on')][string]$Fixes = '')
+param([switch]$Diag, [switch]$Normal, [switch]$Get, [switch]$Loader, [int]$Timed = -1, [string]$ArgsFile = '', [string]$Kc = '', [ValidateSet('', 'off', 'on')][string]$Fixes = '', [string]$BoardId = '')
 $ErrorActionPreference = 'Stop'
 $cache = 'D:\anathema-cache'
 $log = "$cache\tuf-esp-last.log"
@@ -90,6 +92,14 @@ $body = {
         } elseif ($Fixes -eq 'on') {
             foreach ($f in 'xnousbhandoff', 'xkeepiommu') { if (Test-Path "$a\$f") { Remove-Item "$a\$f" } }
             'xhci handoff and iommu shutdown on'
+        }
+        if ($BoardId -eq 'off') {
+            if (Test-Path "$a\xboardid") { Remove-Item "$a\xboardid" }
+            'board-id off'
+        } elseif ($BoardId) {
+            if ($BoardId -notmatch '^[\x21-\x7e]{1,64}$') { throw "not a board id: $BoardId" }
+            Set-Content -NoNewline -Encoding ascii "$a\xboardid" $BoardId
+            "board-id $BoardId"
         }
         if ($Timed -gt 0) {
             Set-Content -NoNewline -Encoding ascii "$a\xstop" "T$Timed"

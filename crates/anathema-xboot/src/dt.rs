@@ -67,11 +67,28 @@ pub fn boot_display_device_properties() -> Vec<u8> {
     out
 }
 
+/// The `board-id` value for a board ID string: printable ASCII, at most 64 bytes, NUL-terminated as Apple's
+/// boot.efi publishes it. Surrounding whitespace is dropped; anything else gives None.
+pub fn board_id_value(s: &[u8]) -> Option<Vec<u8>> {
+    let start = s.iter().position(|b| !b.is_ascii_whitespace())?;
+    let end = s.iter().rposition(|b| !b.is_ascii_whitespace())? + 1;
+    let id = &s[start..end];
+    if id.len() > 64 || !id.iter().all(|b| b.is_ascii_graphic()) {
+        return None;
+    }
+    let mut v = id.to_vec();
+    v.push(0);
+    Some(v)
+}
+
 /// Builds the minimal x86-64 macOS DeviceTree from seed, system ID, and EFI configuration tables.
+/// `board_id` (from `board_id_value`) goes on the root node, where the macOS installer looks for a supported
+/// board ID ("cannot be installed on this computer" without one, outside a VM).
 pub fn build_device_tree(
     random_seed: &[u8; 64],
     sysid: &[u8; 16],
     cfg_tables: &[([u8; 16], u64)],
+    board_id: Option<&[u8]>,
 ) -> Vec<u8> {
     let memory_map = node(&[("name", b"memory-map\0")], &[]);
     let chosen = node(
@@ -97,12 +114,12 @@ pub fn build_device_tree(
     let devprops = boot_display_device_properties();
     let efi = node(&[("name", b"efi\0"), ("device-properties", &devprops)], &[platform, cfg_table]);
     let options = node(&[("name", b"options\0"), ("platform-uuid", sysid)], &[]);
-    node(
-        &[
-            ("name", b"device-tree\0"),
-            ("compatible", b"ACPI\0"),
-            ("model", b"Anathema1,1\0"),
-        ],
-        &[chosen, efi, options],
-    )
+    let mut root: Vec<(&str, &[u8])> = Vec::with_capacity(4);
+    root.push(("name", b"device-tree\0"));
+    root.push(("compatible", b"ACPI\0"));
+    root.push(("model", b"Anathema1,1\0"));
+    if let Some(b) = board_id {
+        root.push(("board-id", b));
+    }
+    node(&root, &[chosen, efi, options])
 }
