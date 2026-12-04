@@ -11,11 +11,12 @@
 #            xhci handoff and leaves the amd iommu on (to test whether they are needed); on: remove them
 #   -BoardId ID  write ID to \anathema\xboardid (a supported Mac's board-id on the device tree root, for the
 #            macOS installer's compatibility check); -BoardId off removes it
+#   -Put F   copy D:\anathema-cache\F into \anathema (e.g. -Put dump.sh, the Recovery diagnostics script)
 #   -Get     copy report.txt, kernel-prev.log, boot.log and the Recovery Terminal dumps (dmesg.txt, ioreg.txt, hid.txt) to D:\anathema-cache\tuf-report\<time>
 # Usage: powershell -ExecutionPolicy Bypass -File D:\anathema-cache\tuf-esp.ps1 -Get
 # It needs administrator rights. Started from a normal PowerShell it asks for them (UAC), waits for the elevated
 # copy and prints its output; that output is also kept in D:\anathema-cache\tuf-esp-last.log.
-param([switch]$Diag, [switch]$Normal, [switch]$Get, [switch]$Loader, [int]$Timed = -1, [string]$ArgsFile = '', [string]$Kc = '', [ValidateSet('', 'off', 'on')][string]$Fixes = '', [string]$BoardId = '')
+param([switch]$Diag, [switch]$Normal, [switch]$Get, [switch]$Loader, [int]$Timed = -1, [string]$ArgsFile = '', [string]$Kc = '', [ValidateSet('', 'off', 'on')][string]$Fixes = '', [string]$BoardId = '', [string]$Put = '')
 $ErrorActionPreference = 'Stop'
 $cache = 'D:\anathema-cache'
 $log = "$cache\tuf-esp-last.log"
@@ -95,6 +96,12 @@ $body = {
         } elseif ($Fixes -eq 'on') {
             foreach ($f in 'xnousbhandoff', 'xkeepiommu') { if (Test-Path "$a\$f") { Remove-Item "$a\$f" } }
             'xhci handoff and iommu shutdown on'
+        }
+        if ($Put) {
+            $src = Join-Path $cache $Put; $dst = Join-Path $a (Split-Path $Put -Leaf)
+            Copy-Item $src $dst -Force
+            if ((Get-FileHash $src).Hash -ne (Get-FileHash $dst).Hash) { throw "$Put on the stick does not match" }
+            "put $Put ($((Get-Item $dst).Length) bytes)"
         }
         if ($BoardId -eq 'off') {
             if (Test-Path "$a\xboardid") { Remove-Item "$a\xboardid" }
