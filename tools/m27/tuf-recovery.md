@@ -247,7 +247,7 @@ On the TUF:
 - If it stops, boot the stick once more (or any OS that can read FAT) and read `\anathema\report.txt`.
 
 What the stick will meet (upstream's `anathema-test hwinfo` plus the Windows PnP tree on this TUF; full
-report in `D:\anathema-cache\tuf-hwinfo.txt`):
+report in `D:/anathema-cache/input-kexts/roots.txt`):
 - **Machine:** FA507NU, Ryzen 7 7735HS, 16 threads, 15 GiB. GPUs: Radeon 680M (iGPU) and RTX 4050. Both have
   no macOS driver; the display is the GOP framebuffer through IONDRV, as in QEMU.
 - **USB:** four AMD xHCI functions (`1022:161D/161E` on bus 54, `1022:15D6/15D7` on bus 55), one USB 2.0
