@@ -337,6 +337,43 @@ fn run(args: Vec<String>) -> Result<()> {
                 println!("{comp}: -> {}", target.display());
             }
         }
+        "dmg" => {
+            // dmg <file>                      list the partitions
+            // dmg <file> <index> --out FILE   write one partition's raw bytes (e.g. BaseSystem's APFS container)
+            let file = a.pos.first().context("usage: dmg <file> [<index> --out FILE]")?;
+            let src: std::sync::Arc<dyn ReadAt + Send + Sync> =
+                std::sync::Arc::new(FileAt::open(Path::new(file)).with_context(|| format!("opening {file}"))?);
+            let u = anathema_media::kdk::udif::Udif::open(src)?;
+            let Some(idx) = a.pos.get(1) else {
+                for (i, p) in u.partitions().iter().enumerate() {
+                    println!("{i} {} {} bytes", p.name, p.sectors * 512);
+                }
+                return Ok(());
+            };
+            let idx: usize = idx.parse().context("partition index")?;
+            let out = a.opt("out").context("--out FILE is required")?;
+            let part = u.open_partition(idx)?;
+            let total = part.len();
+            let tmp = format!("{out}.part");
+            let mut w = BufWriter::with_capacity(4 << 20, File::create(&tmp)?);
+            let mut buf = vec![0u8; 4 << 20];
+            let (mut at, mut last) = (0u64, std::time::Instant::now());
+            while at < total {
+                let n = buf.len().min((total - at) as usize);
+                part.read_exact_at(at, &mut buf[..n])?;
+                w.write_all(&buf[..n])?;
+                at += n as u64;
+                if last.elapsed() > std::time::Duration::from_secs(2) {
+                    eprint!("\rdmg: {} / {} MB", at >> 20, total >> 20);
+                    last = std::time::Instant::now();
+                }
+            }
+            w.flush()?;
+            drop(w);
+            std::fs::rename(&tmp, out)?;
+            eprintln!();
+            println!("partition {idx}: {total} bytes -> {out}");
+        }
         "dsc-ls" => {
             let dir = a.pos.first().context("usage: dsc-ls <dir> [substring]")?;
             let d = dsc::Dsc::open(Path::new(dir), a.opt("prefix").unwrap_or("dyld_shared_cache_arm64e"))?;

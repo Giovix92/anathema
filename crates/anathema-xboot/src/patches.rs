@@ -120,6 +120,13 @@ pub const AMD_PATCHES: &[Patch] = &[
         why: "cpu_syscall_init: wrmsr 0x175 SYSENTER_ESP faults on amd (64 bit sysenter address), unused on x86_64",
     },
     Patch {
+        va: 0xffffff80003e4be1,
+        expect: &[0x0f, 0x45, 0xc8, 0x89, 0x0d],
+        replace: &[0x0f, 0x1f, 0x00, 0x89, 0x0d],
+        why: "cpuid_set_generic_info: logical cpus per package = 1, not cpuid leaf 1's count (16 on an 8 core smt part): \
+              with 1 core per package cpu_thread_alloc computes 0 cores sharing the llc and divides by it",
+    },
+    Patch {
         va: 0xffff_ff80_003e_5a89,
         expect: &[0x0f, 0x32, 0x09, 0xc2],
         replace: &[0x31, 0xc0, 0x31, 0xd2],
@@ -405,42 +412,51 @@ pub fn patch_jmp_rel32(
     true
 }
 
-/// Relocates the `xcp2.bin` placeholder with `cp_store_va`.
-pub fn prepare_commpage_enter_blob(blob: &[u8], cp_store_va: u64) -> Option<Vec<u8>> {
-    if cp_store_va == 0 || blob.len() < 0x40 || blob.len() > 0x3c0 {
-        return None;
-    }
-    let mut code = blob.to_vec();
-    let ph = 0x1122_3344_5566_7788u64.to_le_bytes();
-    let mut i = 0;
-    while i + 8 <= code.len() {
-        if code[i..i + 8] == ph {
-            code[i..i + 8].copy_from_slice(&cp_store_va.to_le_bytes());
-            i += 8;
-        } else {
-            i += 1;
-        }
-    }
-    Some(code)
-}
+/// Largest `xcp2.bin` that [`prepare_commpage_enter_blob`] accepts.
+pub const CP2_MAX: usize = 0x3c0;
+/// Largest `xcp3.bin` that [`prepare_loadkexts_blob`] accepts.
+pub const CP3_MAX: usize = 0x700;
+/// Largest single marker cave that [`relocate_marker_cave`] accepts.
+pub const MARKER_CAVE_MAX: usize = 160;
 
-/// Relocates the `xcp3.bin` placeholder with `sbx_va`.
-pub fn prepare_loadkexts_blob(blob: &[u8], cp_store_va: u64, sbx_va: u64) -> Option<Vec<u8>> {
-    if cp_store_va == 0 || blob.len() < 0x40 || blob.len() > 0x700 {
-        return None;
-    }
-    let mut buf = blob.to_vec();
-    let ph = 0xaabb_ccdd_eeff_1122u64.to_le_bytes();
+/// Replaces every 8-byte `placeholder` in `buf` with `value`.
+fn replace_u64(buf: &mut [u8], placeholder: u64, value: u64) {
+    let ph = placeholder.to_le_bytes();
     let mut i = 0;
     while i + 8 <= buf.len() {
         if buf[i..i + 8] == ph {
-            buf[i..i + 8].copy_from_slice(&sbx_va.to_le_bytes());
+            buf[i..i + 8].copy_from_slice(&value.to_le_bytes());
             i += 8;
         } else {
             i += 1;
         }
     }
-    Some(buf)
+}
+
+/// Copies `xcp2.bin` into `out` and relocates its placeholder with `cp_store_va`. Returns the
+/// length written. It does not allocate: the loader calls it after `exit_boot_services`, when the
+/// UEFI allocator returns null and an allocation panics (and the uefi panic handler then shuts
+/// the machine down).
+pub fn prepare_commpage_enter_blob(blob: &[u8], cp_store_va: u64, out: &mut [u8]) -> Option<usize> {
+    if cp_store_va == 0 || blob.len() < 0x40 || blob.len() > CP2_MAX || out.len() < blob.len() {
+        return None;
+    }
+    let code = &mut out[..blob.len()];
+    code.copy_from_slice(blob);
+    replace_u64(code, 0x1122_3344_5566_7788, cp_store_va);
+    Some(blob.len())
+}
+
+/// Copies `xcp3.bin` into `out` and relocates its placeholder with `sbx_va`. Returns the length
+/// written. No allocation, for the same reason as [`prepare_commpage_enter_blob`].
+pub fn prepare_loadkexts_blob(blob: &[u8], cp_store_va: u64, sbx_va: u64, out: &mut [u8]) -> Option<usize> {
+    if cp_store_va == 0 || blob.len() < 0x40 || blob.len() > CP3_MAX || out.len() < blob.len() {
+        return None;
+    }
+    let buf = &mut out[..blob.len()];
+    buf.copy_from_slice(blob);
+    replace_u64(buf, 0xaabb_ccdd_eeff_1122, sbx_va);
+    Some(blob.len())
 }
 
 /// Writes the AMD CPUID Haswell spoof cave and patches the check site to jump through it.
@@ -485,18 +501,43 @@ pub fn build_amd_cpuid_spoof_cave(
     true
 }
 
-/// Relocates one early-boot marker cave blob for the active framebuffer and log buffer.
+/// True when a marker cave refers to the framebuffer (the stride or address placeholders that
+/// [`relocate_marker_cave`] fills in). Caves that only use port I/O (the CMOS trail) return false.
+pub fn marker_cave_uses_fb(raw_cave: &[u8]) -> bool {
+    let n = raw_cave.len();
+    let mut i = 0;
+    while i + 4 <= n {
+        let v4 = u32::from_le_bytes([raw_cave[i], raw_cave[i + 1], raw_cave[i + 2], raw_cave[i + 3]]);
+        if v4 == 0xdead_0001 || v4 & 0xffff_ff00 == 0x3322_1100 {
+            return true;
+        }
+        if i + 8 <= n {
+            let mut e = [0u8; 8];
+            e.copy_from_slice(&raw_cave[i..i + 8]);
+            if u64::from_le_bytes(e) & 0xffff_ffff_ffff_0000 == 0x1122_3344_5566_0000 {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Copies one early-boot marker cave blob into `out` and relocates it for the active framebuffer
+/// and log buffer. Returns the length written. No allocation: it runs after `exit_boot_services`.
 pub fn relocate_marker_cave(
     raw_cave: &[u8],
     fb_base: u64,
     fb_stride: u64,
     log_pa: u64,
-) -> Option<Vec<u8>> {
+    out: &mut [u8],
+) -> Option<usize> {
     let clen = raw_cave.len();
-    if clen > 160 {
+    if clen > MARKER_CAVE_MAX || out.len() < clen {
         return None;
     }
-    let mut buf = raw_cave.to_vec();
+    let buf = &mut out[..clen];
+    buf.copy_from_slice(raw_cave);
     let mut i = 0;
     while i + 4 <= clen {
         let v4 = u32::from_le_bytes([buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]);
@@ -537,5 +578,5 @@ pub fn relocate_marker_cave(
         }
         i += 1;
     }
-    Some(buf)
+    Some(clen)
 }

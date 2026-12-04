@@ -89,10 +89,20 @@ fn esp_files_paths() {
     let paths: Vec<&str> = esp_files(b"efi", &k).iter().map(|f| f.path).collect();
     assert_eq!(
         paths,
-        ["EFI/BOOT/BOOTX64.EFI", "anathema/xkernel", "anathema/xkc.bin", "anathema/xcp.bin", "anathema/xcp2.bin", "anathema/xcp3.bin"]
+        [
+            "EFI/BOOT/BOOTX64.EFI",
+            "anathema/xkernel",
+            "anathema/xkc.bin",
+            "anathema/xcp.bin",
+            "anathema/xcp2.bin",
+            "anathema/xcp3.bin",
+            "anathema/xmark.bin"
+        ]
     );
     let files = esp_files(b"efi", &k);
     assert_eq!(files[3].data, anathema_setup::XCP);
+    assert_eq!(files[6].data, anathema_setup::XMARK);
+    assert_eq!(&anathema_setup::XMARK[..4], b"MARK");
     assert_eq!(files[4].data, anathema_setup::XCP2);
     assert_eq!(files[5].data, anathema_setup::XCP3);
 }
@@ -223,7 +233,15 @@ mod review_fixes {
         let order: Vec<&str> = update_order(&files).iter().map(|f| f.path).collect();
         assert_eq!(
             order,
-            ["anathema/xkernel", "anathema/xkc.bin", "anathema/xcp.bin", "anathema/xcp2.bin", "anathema/xcp3.bin", "EFI/BOOT/BOOTX64.EFI"]
+            [
+                "anathema/xkernel",
+                "anathema/xkc.bin",
+                "anathema/xcp.bin",
+                "anathema/xcp2.bin",
+                "anathema/xcp3.bin",
+                "anathema/xmark.bin",
+                "EFI/BOOT/BOOTX64.EFI"
+            ]
         );
     }
 

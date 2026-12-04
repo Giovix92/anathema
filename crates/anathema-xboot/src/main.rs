@@ -22,7 +22,7 @@ mod uefi_app {
     };
     use anathema_xboot::boot_data::{
         align_up, build_fake_system_table, finalize_boot_args_mmap, init_boot_args, pages,
-        prepare_efi_memory_map, set_boot_args_video, tsc_ratio_from_delta, write_amfi_standin,
+        prepare_efi_memory_map, set_boot_args_video, strip_serial_arg, tsc_ratio_from_delta, write_amfi_standin,
         write_identity_tables_and_gdt, write_runtime_stub, AMFI_GLOBAL_PA, DEFAULT_ARGS,
     };
     use anathema_xboot::dt::build_device_tree;
@@ -32,10 +32,10 @@ mod uefi_app {
     use anathema_xboot::patches::{
         apply_patch_in_buf, build_amd_cpuid_spoof_cave, patch_jmp_rel32, patch_pci_10bit_tags,
         patch_tsc_ratio_site, prepare_commpage_enter_blob, prepare_loadkexts_blob,
-        relocate_marker_cave, Patch, PatchOutcome, AMD_BACK_PA, AMD_CAVE_PA, AMD_PATCHES,
-        AMD_SITE_PA, CP2_PA, CPUID_FAMILY_PA, CPUID_MODEL_PA, CPUID_STEPPING_PA, CP_INIT_PA,
+        marker_cave_uses_fb, relocate_marker_cave, Patch, PatchOutcome, AMD_BACK_PA, AMD_CAVE_PA, AMD_PATCHES,
+        AMD_SITE_PA, CP2_MAX, CP2_PA, CP3_MAX, CPUID_FAMILY_PA, CPUID_MODEL_PA, CPUID_STEPPING_PA, CP_INIT_PA,
         CP_PA, CP_TEXT_INIT_PA, EARLY_VM_PATCHES, FIXED_LOCATOR_PA, KEXTD_BUSY_PATCHES, LOAD_INIT_PA, LOG_PA,
-        MARKER_MAGIC, NOKEXT_PATCHES, TSC_RATIO_SITE_PA, VM_MAP_EXEC_PA, WORK_INTERVAL_PATCHES,
+        MARKER_CAVE_MAX, MARKER_MAGIC, NOKEXT_PATCHES, TSC_RATIO_SITE_PA, VM_MAP_EXEC_PA, WORK_INTERVAL_PATCHES,
     };
     use core::arch::asm;
     use uefi::boot::{self, AllocateType, MemoryType};
@@ -98,7 +98,7 @@ mod uefi_app {
             }
             let xsdt = acpi_table(core::ptr::read_unaligned((rsdp + 24) as *const u64));
             let mut has_processor = false;
-            let mut threads = 0usize;
+            let mut cpus: Vec<anathema_xboot::acpi::PltfCpu> = Vec::new();
             for e in xsdt[36..].chunks_exact(8) {
                 let at = u64::from_le_bytes(e.try_into().unwrap());
                 let t = acpi_table(at);
@@ -116,10 +116,11 @@ mod uefi_app {
                 }
                 let scan = scan_aml_for_cpus(aml);
                 has_processor |= scan.has_processor;
-                if scan.pltf_cpus > 0 {
-                    threads = scan.pltf_cpus;
+                if !scan.pltf_cpus.is_empty() {
+                    cpus = scan.pltf_cpus;
                 }
             }
+            let threads = cpus.len();
             if threads == 0 || (has_processor && !force) {
                 println!(
                     "acpi: cpu table not needed (processor objects {}, pltf cpus {})",
@@ -127,7 +128,15 @@ mod uefi_app {
                 );
                 return;
             }
-            let ssdt = build_amd_cpu_ssdt(threads);
+            let (first, last) = (cpus[0], cpus[threads - 1]);
+            println!(
+                "acpi: pltf cpus {}..{} uid {}..{}",
+                core::str::from_utf8(&first.0).unwrap_or("?"),
+                core::str::from_utf8(&last.0).unwrap_or("?"),
+                first.1,
+                last.1
+            );
+            let ssdt = build_amd_cpu_ssdt(&cpus);
             let ssdt_off = align_up((xsdt.len() + 8) as u64, 64) as usize;
             let total = ssdt_off + ssdt.len();
             let Ok(mem) = boot::allocate_pages(
@@ -220,7 +229,9 @@ mod uefi_app {
 
     // maps the commpage into every exec'd user task: the 27 intel kernel has no code that does it
     unsafe fn install_commpage_enter(blob: &[u8]) {
-        let Some(code) = prepare_commpage_enter_blob(blob, CP_STORE_VA) else {
+        // runs after exit_boot_services: stack buffer, no heap
+        let mut out = [0u8; CP2_MAX];
+        let Some(n) = prepare_commpage_enter_blob(blob, CP_STORE_VA, &mut out) else {
             com1("anathema-xboot: commpage enter stub not installed\n");
             return;
         };
@@ -230,7 +241,7 @@ mod uefi_app {
             com1("anathema-xboot: vm_map_exec bytes differ, commpage enter not installed\n");
             return;
         }
-        core::ptr::copy_nonoverlapping(code.as_ptr(), CP2_PA as *mut u8, code.len());
+        core::ptr::copy_nonoverlapping(out.as_ptr(), CP2_PA as *mut u8, n);
         let _ = patch_jmp_rel32(site, &want, VM_MAP_EXEC_PA, CP2_PA, 6);
         com1("anathema-xboot: commpage enter hook installed\n");
         let want2 = [
@@ -248,7 +259,9 @@ mod uefi_app {
     // starts kexts that have no matching personality (tmpfs, the fs compression types) by calling the kernel's own
     // OSKext::loadKextWithIdentifier right before launchd starts. code lives in the spare part of the kext block.
     unsafe fn install_loadkexts(blob: &[u8]) {
-        let Some(buf) = prepare_loadkexts_blob(blob, CP_STORE_VA, SBX_VA) else {
+        // runs after exit_boot_services: stack buffer, no heap
+        let mut out = [0u8; CP3_MAX];
+        let Some(n) = prepare_loadkexts_blob(blob, CP_STORE_VA, SBX_VA, &mut out) else {
             com1("anathema-xboot: loadkexts stub not installed\n");
             return;
         };
@@ -260,18 +273,22 @@ mod uefi_app {
         }
         let dst_va = CP_STORE_VA - 0x800 + 0x900;
         core::ptr::write_bytes(SBX_VA.wrapping_sub(KBASE) as *mut u8, 0, 0x2000);
-        core::ptr::copy_nonoverlapping(buf.as_ptr(), dst_va.wrapping_sub(KBASE) as *mut u8, buf.len());
+        core::ptr::copy_nonoverlapping(out.as_ptr(), dst_va.wrapping_sub(KBASE) as *mut u8, n);
         let _ = patch_jmp_rel32(site, &want, KBASE + LOAD_INIT_PA, dst_va, 6);
         com1("anathema-xboot: loadkexts hook installed\n");
     }
 
-    // early-boot progress markers: tiny kernel hooks paint colored bands on the framebuffer, so a photo shows how far
-    // the kernel got on hardware without a serial port (see tools/mkmark.py for the blob format)
+    // early-boot progress markers: tiny kernel hooks that record how far the kernel got on hardware without a serial
+    // port, either as colored bands on the framebuffer or in CMOS register 1 (read back on the next boot as the
+    // "previous boot trail"). tools/mkmark.py builds the blob.
     unsafe fn install_markers(blob: &[u8]) {
-        if FB_BASE == 0 || blob.len() < 8 || rd32(blob, 0) != MARKER_MAGIC {
+        if blob.len() < 8 || rd32(blob, 0) != MARKER_MAGIC {
             return;
         }
+        // framebuffer placeholders are patched as 32-bit addresses: caves that use them need a framebuffer below 4 GB
+        let fb_ok = FB_BASE != 0 && FB_BASE < 0x1_0000_0000;
         let count = rd32(blob, 4) as usize;
+        let mut installed = 0u64;
         let mut o = 8usize;
         let stride = FB_STRIDE;
         for _ in 0..count {
@@ -288,29 +305,53 @@ mod uefi_app {
             if o + clen > blob.len() {
                 return;
             }
-            let Some(buf) = relocate_marker_cave(&blob[o..o + clen], FB_BASE, stride, LOG_PA) else {
+            if !fb_ok && marker_cave_uses_fb(&blob[o..o + clen]) {
+                o += clen;
+                com1("xmark: skipped site ");
+                com1_hex(site);
+                com1(" (needs a framebuffer below 4 GB)\n");
+                continue;
+            }
+            // runs after exit_boot_services: stack buffer, no heap
+            let mut out = [0u8; MARKER_CAVE_MAX];
+            let Some(n) = relocate_marker_cave(&blob[o..o + clen], FB_BASE, stride, LOG_PA, &mut out) else {
                 return;
             };
             o += clen;
+            if site == 0 {
+                // shared code the marker caves call, nothing to hook
+                core::ptr::copy_nonoverlapping(out.as_ptr(), cave as *mut u8, n);
+                continue;
+            }
             let sp = core::slice::from_raw_parts_mut(site as *mut u8, slen.max(5));
             let cmp_len = slen.min(8);
             if sp[..cmp_len] != expect[..cmp_len] {
-                com1(&alloc::format!("xmark: skipped site {:#x} (bytes differ)\n", site));
+                com1("xmark: skipped site ");
+                com1_hex(site);
+                com1(" (bytes differ)\n");
                 continue;
             }
-            core::ptr::copy_nonoverlapping(buf.as_ptr(), cave as *mut u8, buf.len());
-            let _ = patch_jmp_rel32(sp, &expect[..cmp_len], site, cave, slen);
+            core::ptr::copy_nonoverlapping(out.as_ptr(), cave as *mut u8, n);
+            if patch_jmp_rel32(sp, &expect[..cmp_len], site, cave, slen) {
+                installed += 1;
+            }
         }
-        com1("anathema-xboot: early markers installed\n");
+        com1("anathema-xboot: early markers installed: ");
+        com1_hex(installed);
+        com1("\n");
     }
 
-    unsafe fn paint_band(row: u64, color: u32) {
+    // loader progress after exit_boot_services, for machines with no serial port: bar `n` (0-4) is
+    // a 16-pixel-high stripe at y = 400 + 24 * n. The firmware's page tables are still live until
+    // handoff, and the firmware drew on this framebuffer itself, so writing it is safe here (also
+    // above 4 GB). A photo shows how many bars appeared, i.e. how far the loader got.
+    unsafe fn paint_bar(n: u64, color: u32) {
         if FB_BASE == 0 {
             return;
         }
-        let p = (FB_BASE + row * FB_STRIDE * 4) as *mut u32;
-        for i in 0..(6 * FB_STRIDE) {
-            *p.add(i as usize) = color;
+        let p = (FB_BASE + (400 + 24 * n) * FB_STRIDE * 4) as *mut u32;
+        for i in 0..(16 * FB_STRIDE) {
+            core::ptr::write_volatile(p.add(i as usize), color);
         }
     }
 
@@ -390,6 +431,19 @@ mod uefi_app {
         }
     }
 
+    // prints `0x` and the hex digits of `v` without allocating (usable after exit_boot_services)
+    fn com1_hex(v: u64) {
+        com1("0x");
+        let mut started = false;
+        for shift in (0..16).rev() {
+            let d = ((v >> (shift * 4)) & 0xf) as u8;
+            if d != 0 || started || shift == 0 {
+                started = true;
+                com1_byte(if d < 10 { b'0' + d } else { b'a' + d - 10 });
+            }
+        }
+    }
+
     core::arch::global_asm!(
         ".global anx_tramp_start",
         ".global anx_tramp_end",
@@ -456,11 +510,25 @@ mod uefi_app {
             asm!("in al, dx", out("al") v, in("dx") 0x71u16, options(nomem, nostack));
             asm!("out dx, al", in("dx") 0x70u16, in("al") 1u8, options(nomem, nostack));
             asm!("out dx, al", in("dx") 0x71u16, in("al") 0u8, options(nomem, nostack));
+            // register 3 (minutes alarm) holds flags: bit 0 kernel_trap ran, bit 1 panic ran
+            let mut f: u8;
+            asm!("out dx, al", in("dx") 0x70u16, in("al") 3u8, options(nomem, nostack));
+            asm!("in al, dx", out("al") f, in("dx") 0x71u16, options(nomem, nostack));
+            asm!("out dx, al", in("dx") 0x70u16, in("al") 3u8, options(nomem, nostack));
+            asm!("out dx, al", in("dx") 0x71u16, in("al") 0u8, options(nomem, nostack));
+            if f & 3 != 0 && f & !3 == 0 {
+                println!(
+                    "previous boot flags: {}{}",
+                    if f & 1 != 0 { "kernel_trap " } else { "" },
+                    if f & 2 != 0 { "panic" } else { "" }
+                );
+            }
             if v == 0 {
                 println!("previous boot trail: none");
             } else {
-                println!("previous boot trail: last marker {}", v);
-                prev_trail = alloc::format!("last marker {}", v);
+                // markers store their number as BCD (see tools/mkmark.py), so hex prints it as written
+                println!("previous boot trail: last marker {:02x}", v);
+                prev_trail = alloc::format!("last marker {:02x}", v);
             }
         }
         com1("anathema-xboot: start\n");
@@ -477,6 +545,24 @@ mod uefi_app {
         let args: String = match fs.read(cstr16!("\\anathema\\xargs.txt")) {
             Ok(d) => String::from_utf8_lossy(&d).trim().into(),
             Err(_) => String::from(DEFAULT_ARGS),
+        };
+        // no 16550 at COM1 (its scratch register does not keep a value): drop serial=, so the kernel keeps
+        // its verbose log on the screen instead of sending it to a port that is not there
+        let has_com1 = unsafe {
+            let mut ok = true;
+            for probe in [0x5au8, 0xa5u8] {
+                let v: u8;
+                asm!("out dx, al", in("dx") 0x3ffu16, in("al") probe, options(nomem, nostack));
+                asm!("in al, dx", out("al") v, in("dx") 0x3ffu16, options(nomem, nostack));
+                ok &= v == probe;
+            }
+            ok
+        };
+        let args: String = if !has_com1 && args.split_whitespace().any(|w| w.starts_with("serial=")) {
+            println!("no serial port at com1: serial= dropped, the kernel log stays on screen");
+            strip_serial_arg(&args)
+        } else {
+            args
         };
         let want_tsc_patch = fs.read(cstr16!("\\anathema\\xpatch-tsc")).is_ok();
         // "AuthenticAMD": the intel kernel needs its cpu identification patched on amd processors
@@ -623,6 +709,10 @@ mod uefi_app {
             KBASE + kc_pa,
             est_pa,
         );
+        if let Some(csr) = anathema_xboot::boot_data::csr_from_args(&args) {
+            anathema_xboot::boot_data::set_boot_args_csr(&mut ba, csr);
+            println!("sip: csr active config {:#x}", csr);
+        }
 
         let mut fb_note = String::from("framebuffer: no graphics output protocol found");
         // uefi framebuffer -> boot_args.Video so the kernel's console draws on the real screen
@@ -651,26 +741,24 @@ mod uefi_app {
                     hgt as u32,
                     args.split_whitespace().any(|a| a == "-v"),
                 ) {
+                    let low = fb < 0x1_0000_0000;
                     unsafe {
                         FB_BASE = fb;
                         FB_STRIDE = stride as u64;
                     }
-                    println!("framebuffer: {}x{} stride {} at {:#x}", w, hgt, stride, fb);
+                    let how = if low { "passed to kernel" } else { "above 4 GB, passed in Video only" };
+                    println!("framebuffer: {}x{} stride {} at {:#x} ({})", w, hgt, stride, fb, how);
                     fb_note = alloc::format!(
-                        "framebuffer: {}x{} stride {} at {:#x} (passed to kernel)",
+                        "framebuffer: {}x{} stride {} at {:#x} ({})",
                         w,
                         hgt,
                         stride,
-                        fb
+                        fb,
+                        how
                     );
                 } else {
-                    println!("framebuffer above 4 GB or missing, not passed ({:#x})", fb);
-                    fb_note = alloc::format!(
-                        "framebuffer: {}x{} at {:#x} is above 4 GB or missing, NOT passed to kernel",
-                        w,
-                        hgt,
-                        fb
-                    );
+                    println!("framebuffer missing, not passed ({:#x})", fb);
+                    fb_note = alloc::format!("framebuffer: {}x{} at {:#x} missing, NOT passed to kernel", w, hgt, fb);
                 }
             }
         }
@@ -760,6 +848,7 @@ mod uefi_app {
         let copy_len = raw.len().min(mmap_cap as usize);
 
         unsafe {
+            paint_bar(0, 0x00ff_ffff); // white: boot services exited
             for s in kern.segs.iter() {
                 let dst = s.pa as *mut u8;
                 let take = s.fsize.min(s.vmsize) as usize;
@@ -771,6 +860,7 @@ mod uefi_app {
             if have_kext {
                 install_kc(&kext_blob);
             }
+            paint_bar(1, 0x00ff_0000); // red: kernel and kext block in place
             if want_amd_patch {
                 install_amd_cpuid_spoof();
             }
@@ -798,6 +888,7 @@ mod uefi_app {
             if !mark_blob.is_empty() {
                 install_markers(&mark_blob);
             }
+            paint_bar(2, 0x0000_ff00); // green: hooks installed
             let empty: &[Patch] = &[];
             let lists: [&[Patch]; 5] = [
                 EARLY_VM_PATCHES,
@@ -821,6 +912,7 @@ mod uefi_app {
                     }
                 }
             }
+            paint_bar(3, 0x0000_00ff); // blue: kernel patches applied
             core::ptr::write_bytes(base as *mut u8, 0, (final_end - base) as usize);
             core::ptr::copy_nonoverlapping(dt.as_ptr(), dt_pa as *mut u8, dt.len());
             core::ptr::copy_nonoverlapping(kc.as_ptr(), kc_pa as *mut u8, kc.len());
@@ -841,7 +933,7 @@ mod uefi_app {
             core::ptr::copy_nonoverlapping(ba.as_ptr(), boot_args_pa as *mut u8, 4096);
         }
         com1("anathema-xboot: kernel copied, jumping\n");
-        unsafe { paint_band(4, 0x00ff_00ff); }
+        unsafe { paint_bar(4, 0x00ff_00ff); } // magenta: jumping to the kernel
         unsafe { handoff(pml4_pa, gdtr_pa, kern.entry_pa as u32, boot_args_pa as u32) }
     }
 }

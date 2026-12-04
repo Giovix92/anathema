@@ -6,6 +6,44 @@ pub const DEFAULT_ARGS: &str =
     "-v serial=3 debug=0x14e cpus=1 kt_fixed_zones=200 kt_var_heaps=6";
 pub const AMFI_GLOBAL_PA: u64 = 0x117_d1d8;
 
+/// Removes every `serial=N` argument from a kernel command line. `serial=` moves the kernel console
+/// from the screen to COM1 once early boot is done; on machines without a UART (most laptops) the
+/// verbose log then goes nowhere and the screen freezes at the last early line.
+pub fn strip_serial_arg(args: &str) -> alloc::string::String {
+    let mut out = alloc::string::String::new();
+    for w in args.split_whitespace().filter(|w| !w.starts_with("serial=")) {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(w);
+    }
+    out
+}
+
+/// Offset of `boot_args.csrActiveConfig`; `csrCapabilities` follows it.
+pub const BA_CSR_ACTIVE_CONFIG: usize = 1176;
+/// `kBootArgsFlagCSRActiveConfig`: the kernel reads `csrActiveConfig` only when this flag is set.
+pub const BA_FLAG_CSR_ACTIVE_CONFIG: u16 = 1 << 3;
+
+/// Reads `anathema_csr=<value>` (hex with 0x, or decimal) from the command line: the SIP
+/// configuration to hand the kernel. Apple's booter relaxes SIP when it starts a recovery system;
+/// without it the kernel refuses a dyld shared cache whose file lacks the `restricted` flag, which
+/// is the case on the HFS+ BaseSystem from Apple's recovery server.
+pub fn csr_from_args(args: &str) -> Option<u32> {
+    let v = args.split_whitespace().find_map(|w| w.strip_prefix("anathema_csr="))?;
+    match v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")) {
+        Some(h) => u32::from_str_radix(h, 16).ok(),
+        None => v.parse().ok(),
+    }
+}
+
+/// Sets `boot_args.csrActiveConfig` and the flag that makes the kernel use it.
+pub fn set_boot_args_csr(ba: &mut [u8], config: u32) {
+    let flags = u16::from_le_bytes([ba[6], ba[7]]) | BA_FLAG_CSR_ACTIVE_CONFIG;
+    ba[6..8].copy_from_slice(&flags.to_le_bytes());
+    ba[BA_CSR_ACTIVE_CONFIG..BA_CSR_ACTIVE_CONFIG + 4].copy_from_slice(&config.to_le_bytes());
+}
+
 pub fn align_up(v: u64, a: u64) -> u64 {
     (v + a - 1) & !(a - 1)
 }
@@ -118,7 +156,17 @@ pub fn init_boot_args(
     ba
 }
 
-/// Writes UEFI GOP framebuffer parameters into `boot_args.Video` if the framebuffer is below 4 GiB.
+/// Offset of `boot_args.VideoV1` (`Boot_VideoV1`, 32-bit `v_baseAddr`).
+pub const BA_VIDEO_V1: usize = 1048;
+/// Offset of `boot_args.Video` (`Boot_Video`, 64-bit `v_baseAddr` at +48). It sits right before
+/// `apfsDataStart` (1248) and `KC_hdrs_vaddr` (1256).
+pub const BA_VIDEO: usize = 1192;
+
+/// Writes UEFI GOP framebuffer parameters into `boot_args`. `Video` (64-bit base) is always
+/// filled; `VideoV1` only when the framebuffer is below 4 GiB, since its base is 32-bit. Laptops
+/// with resizable/high BARs put the GOP framebuffer far above 4 GiB (0x7c00000000 and
+/// 0x7e40000000 on a Ryzen 7 7735HS with RTX 4050 / Radeon 680M). Returns false for a missing
+/// framebuffer.
 pub fn set_boot_args_video(
     ba: &mut [u8],
     fb: u64,
@@ -127,16 +175,27 @@ pub fn set_boot_args_video(
     height: u32,
     verbose: bool,
 ) -> bool {
-    if ba.len() < 1072 || fb == 0 || fb >= 0x1_0000_0000 {
+    if ba.len() < BA_VIDEO + 56 || fb == 0 {
         return false;
     }
     let disp: u32 = if verbose { 2 } else { 1 };
-    ba[1048..1052].copy_from_slice(&(fb as u32).to_le_bytes());
-    ba[1052..1056].copy_from_slice(&disp.to_le_bytes());
-    ba[1056..1060].copy_from_slice(&(stride_pixels * 4).to_le_bytes());
-    ba[1060..1064].copy_from_slice(&width.to_le_bytes());
-    ba[1064..1068].copy_from_slice(&height.to_le_bytes());
-    ba[1068..1072].copy_from_slice(&32u32.to_le_bytes());
+    let row_bytes = stride_pixels * 4;
+    let v = BA_VIDEO;
+    ba[v..v + 4].copy_from_slice(&disp.to_le_bytes());
+    ba[v + 4..v + 8].copy_from_slice(&row_bytes.to_le_bytes());
+    ba[v + 8..v + 12].copy_from_slice(&width.to_le_bytes());
+    ba[v + 12..v + 16].copy_from_slice(&height.to_le_bytes());
+    ba[v + 16..v + 20].copy_from_slice(&32u32.to_le_bytes());
+    ba[v + 48..v + 56].copy_from_slice(&fb.to_le_bytes());
+    if fb < 0x1_0000_0000 {
+        let v1 = BA_VIDEO_V1;
+        ba[v1..v1 + 4].copy_from_slice(&(fb as u32).to_le_bytes());
+        ba[v1 + 4..v1 + 8].copy_from_slice(&disp.to_le_bytes());
+        ba[v1 + 8..v1 + 12].copy_from_slice(&row_bytes.to_le_bytes());
+        ba[v1 + 12..v1 + 16].copy_from_slice(&width.to_le_bytes());
+        ba[v1 + 16..v1 + 20].copy_from_slice(&height.to_le_bytes());
+        ba[v1 + 20..v1 + 24].copy_from_slice(&32u32.to_le_bytes());
+    }
     true
 }
 
