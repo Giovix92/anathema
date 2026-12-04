@@ -388,8 +388,9 @@ mod uefi_app {
             rt_va,
         );
         CP_STORE_VA = rt_va + 0x800;
-        // the last 8 KB of the plist reserve are unused and rwx: room for the stand-in sandbox policy's tables
-        SBX_VA = base_va + rd64(blob, 24) + 0x80000 - 0x2000;
+        // the last 8 KB of the plist reserve are unused and rwx: room for the stand-in sandbox policy's tables.
+        // the reserve ends where the two spare pages start, whatever size anathema-kc gave it
+        SBX_VA = base_va + blen as u64 - 0x2000 - 0x2000;
         let amfi_va = base_va + blen as u64 - 0x1000;
         write_amfi_standin(
             core::slice::from_raw_parts_mut((amfi_va - KBASE) as *mut u8, 0x1000),

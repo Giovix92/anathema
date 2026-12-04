@@ -491,3 +491,16 @@ and turns the USB SMIs off. It prints each controller's registers before and aft
   stick as `kc-input-mt.bin` (sha256 6d624655f87c2769).
 - Result 2026-12-04: with `kc-input-mt.bin` the trackpad works in Recovery (pointer, buttons). Internal keyboard and
   trackpad are both usable now.
+
+### Ethernet and a bigger plist reserve (2026-12-04)
+
+- The TUF's Ethernet is a Realtek RTL8168 (`10EC:8168`); the Wi-Fi (MediaTek MT7921) has no macOS driver.
+  Added Mieze's RealtekRTL8111 v3.0.0 (`com.insanelymac.RealtekRTL8111`, no Lilu) to `input-kexts/ext` and the
+  roots; it pulls in IONetworkingFamily (25G342). 2 more reserved vtable slots filled (107, 23 symbols).
+- The prelink plist reserve in anathema-kc (and kcbuild.py) is now 2 MB instead of 512 KB. The loader put the
+  stand-in sandbox tables at plist offset + 0x80000 - 0x2000 (the reserve's last 8 KB); it now takes them from the
+  blob length (blob - spare pages - 8 KB), the same address for old collections, and the linker refuses a plist
+  that reaches those 8 KB.
+- Collection `kc-input-eth.bin` (sha256 0aa22539b411bcae): 13.13 MB, ends at PA 0x2d22000, 2.87 MB below the log
+  area; plist 487 KB of 2040 KB. Loader `xcp-m27/BOOTX64.EFI` sha256 6c780c1a3e2a18c1 (the previous one is kept
+  as `BOOTX64-2e973816.EFI`).

@@ -2,7 +2,8 @@
 //! eight u64 (magic, base va, kext bytes, plist offset, plist length, corecrypto start va,
 //! corecrypto kmod_info va, blob length), then the blob: the linked kexts, the prelink info
 //! plist at the next page, zero fill up to `PLIST_RESERVE`, and two spare pages the loader uses
-//! for its EFI runtime stub and AMFI stand-in.
+//! for its EFI runtime stub and AMFI stand-in. The last `RESERVE_TAIL` bytes of the reserve hold the
+//! loader's stand-in sandbox tables; the loader finds them at blob length - `SPARE` - `RESERVE_TAIL`.
 
 use crate::bundles::{find_bundles, read_info, rel, Bundle};
 use crate::macho::{kernel_symbols, x86_64_slice, Macho};
@@ -15,7 +16,11 @@ use std::path::PathBuf;
 
 pub const MAGIC: u64 = 0x434b_5841_4e41;
 pub const PAGE: u64 = 0x4000;
-pub const PLIST_RESERVE: u64 = 0x80000;
+/// Room for the prelink info plist. Laptop collections with third-party input kexts reached 480 KB of
+/// the old 512 KB; 2 MB leaves room for more drivers.
+pub const PLIST_RESERVE: u64 = 0x20_0000;
+/// The end of the reserve that the plist may not use: the loader's stand-in sandbox tables.
+pub const RESERVE_TAIL: u64 = 0x2000;
 pub const SPARE: u64 = 0x2000;
 const MH_DYLIB_IN_CACHE: u32 = 0x8000_0000;
 
@@ -505,8 +510,12 @@ pub fn link(cfg: &Config) -> Result<Output> {
     }
     let plist = document(&infos);
     let plist_off = (total + PAGE - 1) & !(PAGE - 1);
-    if plist.len() as u64 > PLIST_RESERVE {
-        bail!("plist larger than the reserved {PLIST_RESERVE:#x} bytes");
+    if plist.len() as u64 > PLIST_RESERVE - RESERVE_TAIL {
+        bail!(
+            "plist ({:#x} bytes) larger than the reserved {:#x} bytes (the last {RESERVE_TAIL:#x} of {PLIST_RESERVE:#x} are the loader's)",
+            plist.len(),
+            PLIST_RESERVE - RESERVE_TAIL
+        );
     }
     let mut blob = vec![0u8; plist_off as usize];
     blob[..total as usize].copy_from_slice(&block);

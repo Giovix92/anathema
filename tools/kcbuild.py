@@ -251,7 +251,7 @@ def main():
     # (xor eax,eax; ret) sits at spare page 2 + 0x800. the plist length is not known yet, so the stub is
     # placed by a fixed offset from the kext block end instead: see PLIST_RESERVE below.
     STUB_VA = [0]
-    PLIST_RESERVE = 0x80000
+    PLIST_RESERVE = 0x200000  # keep in step with crates/anathema-kc/src/link.rs
     STUB_VA[0] = cur + PLIST_RESERVE + 0x1000 + 0x800
     missing = {}
     counts = dict(ext64=0, branch=0, rebase=0)
@@ -388,7 +388,7 @@ def main():
     plist_off = (total + PAGE - 1) & ~(PAGE - 1)
     blob = bytearray(plist_off) + plist
     blob[:total] = block
-    if len(plist) > PLIST_RESERVE:
+    if len(plist) > PLIST_RESERVE - 0x2000:  # the last 8 KB are the loader's sandbox tables
         sys.exit("plist larger than the reserved %#x bytes" % PLIST_RESERVE)
     blob += bytes(PLIST_RESERVE - len(plist))
     blob += bytes(0x2000)  # two spare pages: stub efi runtime table, stand-in amfi interface
