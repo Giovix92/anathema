@@ -464,4 +464,5 @@ and turns the USB SMIs off. It prints each controller's registers before and aft
   IOSlaveProcessor; all 25G342) with `--strip com.apple.driver.AppleTopCaseHIDEventDriver:IOKitPersonalities`:
   its own 16 personalities (123 KB, Apple USB/SPI keyboards and trackpads) push the prelink plist past the
   512 KB reserve (466 KB before, 479 KB now). The VoodooI2C personality carries the match. Roots are in
-  `D:nathema-cache\input-kextsoots.txt`. The block now ends at 0x2afa000, 5 MB below the log area.
+  `D:nathema-cache\input-kexts
+oots.txt`. The block now ends at 0x2afa000, 5 MB below the log area.
