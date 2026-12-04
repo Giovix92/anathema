@@ -247,7 +247,7 @@ On the TUF:
 - If it stops, boot the stick once more (or any OS that can read FAT) and read `\anathema\report.txt`.
 
 What the stick will meet (upstream's `anathema-test hwinfo` plus the Windows PnP tree on this TUF; full
-report in `D:/anathema-cache/input-kexts/roots.txt`):
+report in `D:\anathema-cache\tuf-hwinfo.txt`):
 - **Machine:** FA507NU, Ryzen 7 7735HS, 16 threads, 15 GiB. GPUs: Radeon 680M (iGPU) and RTX 4050. Both have
   no macOS driver; the display is the GOP framebuffer through IONDRV, as in QEMU.
 - **USB:** four AMD xHCI functions (`1022:161D/161E` on bus 54, `1022:15D6/15D7` on bus 55), one USB 2.0
@@ -464,5 +464,4 @@ and turns the USB SMIs off. It prints each controller's registers before and aft
   IOSlaveProcessor; all 25G342) with `--strip com.apple.driver.AppleTopCaseHIDEventDriver:IOKitPersonalities`:
   its own 16 personalities (123 KB, Apple USB/SPI keyboards and trackpads) push the prelink plist past the
   512 KB reserve (466 KB before, 479 KB now). The VoodooI2C personality carries the match. Roots are in
-  `D:nathema-cache\input-kexts
-oots.txt`. The block now ends at 0x2afa000, 5 MB below the log area.
+  `D:/anathema-cache/input-kexts/roots.txt`. The block now ends at 0x2afa000, 5 MB below the log area.
