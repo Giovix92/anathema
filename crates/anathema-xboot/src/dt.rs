@@ -81,20 +81,38 @@ pub fn board_id_value(s: &[u8]) -> Option<Vec<u8>> {
     Some(v)
 }
 
+/// Returns the `boot-uuid=` boot argument if it holds a well formed UUID.
+pub fn boot_uuid_arg(args: &str) -> Option<&str> {
+    args.split_whitespace()
+        .find_map(|a| a.strip_prefix("boot-uuid="))
+        .filter(|u| {
+            u.len() == 36
+                && u.bytes().enumerate().all(|(i, c)| match i {
+                    8 | 13 | 18 | 23 => c == b'-',
+                    _ => c.is_ascii_hexdigit(),
+                })
+        })
+}
+
 /// Builds the minimal x86-64 macOS DeviceTree from seed, system ID, and EFI configuration tables.
 /// `board_id` (from `board_id_value`) goes on the root node, where the macOS installer looks for a supported
 /// board ID ("cannot be installed on this computer" without one, outside a VM).
+/// `boot_uuid` becomes `/chosen/boot-uuid`, which the kernel serves as `kern.bootuuid`.
 pub fn build_device_tree(
     random_seed: &[u8; 64],
     sysid: &[u8; 16],
     cfg_tables: &[([u8; 16], u64)],
     board_id: Option<&[u8]>,
+    boot_uuid: Option<&str>,
 ) -> Vec<u8> {
     let memory_map = node(&[("name", b"memory-map\0")], &[]);
-    let chosen = node(
-        &[("name", b"chosen\0"), ("random-seed", random_seed)],
-        &[memory_map],
-    );
+    let uuid_z = boot_uuid.map(|u| format!("{u}\0"));
+    let mut chosen_props: Vec<(&str, &[u8])> =
+        alloc::vec![("name", b"chosen\0"), ("random-seed", random_seed)];
+    if let Some(u) = &uuid_z {
+        chosen_props.push(("boot-uuid", u.as_bytes()));
+    }
+    let chosen = node(&chosen_props, &[memory_map]);
     let fsb = 100_000_000u64.to_le_bytes();
     let platform = node(
         &[

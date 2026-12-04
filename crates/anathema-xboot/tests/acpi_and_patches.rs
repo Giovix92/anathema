@@ -5,8 +5,8 @@ use anathema_xboot::macho::KBASE;
 use anathema_xboot::patches::{
     apply_patch_in_buf, build_amd_cpuid_spoof_cave, patch_jmp_rel32, patch_pci_10bit_tags,
     patch_tsc_ratio_site, prepare_commpage_enter_blob, prepare_loadkexts_blob,
-    relocate_marker_cave, Patch, PatchOutcome, AMD_PATCHES, EARLY_VM_PATCHES, KEXTD_BUSY_PATCHES, LOG_PA,
-    NOKEXT_PATCHES, WORK_INTERVAL_PATCHES,
+    relocate_marker_cave, Patch, PatchOutcome, AMD_PATCHES, AMFI_STANDIN_PATCHES, CSR_INTERNAL_PATCHES,
+    EARLY_VM_PATCHES, KEXTD_BUSY_PATCHES, LOG_PA, NOKEXT_PATCHES, WORK_INTERVAL_PATCHES,
 };
 
 #[test]
@@ -179,6 +179,7 @@ fn static_patch_tables_are_consistent_and_non_overlapping() {
         ("EARLY_VM_PATCHES", EARLY_VM_PATCHES),
         ("KEXTD_BUSY_PATCHES", KEXTD_BUSY_PATCHES),
         ("WORK_INTERVAL_PATCHES", WORK_INTERVAL_PATCHES),
+        ("CSR_INTERNAL_PATCHES", CSR_INTERNAL_PATCHES),
     ] {
         assert!(!table.is_empty(), "{name} should not be empty");
         let mut ranges: Vec<(u64, u64, &str)> = Vec::new();
@@ -240,6 +241,21 @@ fn applies_skips_and_bounds_checks_patches() {
         apply_patch_in_buf(&mut buf[..0x12], KBASE, &p),
         PatchOutcome::OutOfBounds
     );
+}
+
+#[test]
+fn csr_internal_patch_stacks_on_the_csrctl_standin() {
+    let opt_in = &CSR_INTERNAL_PATCHES[0];
+    let standin = AMFI_STANDIN_PATCHES
+        .iter()
+        .find(|p| p.va == opt_in.va)
+        .expect("the csrctl stand-in patches the same site");
+
+    let mut buf = standin.expect.to_vec();
+    assert_eq!(apply_patch_in_buf(&mut buf, standin.va, standin), PatchOutcome::Applied);
+    assert_eq!(apply_patch_in_buf(&mut buf, standin.va, opt_in), PatchOutcome::Applied);
+    // mov edx, 0x12: allow-unrestricted-fs (0x2) | allow-apple-internal (0x10)
+    assert_eq!(&buf[..5], &[0xba, 0x12, 0x00, 0x00, 0x00]);
 }
 
 #[test]

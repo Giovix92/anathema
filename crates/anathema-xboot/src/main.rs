@@ -25,7 +25,7 @@ mod uefi_app {
         prepare_efi_memory_map, ring_text, set_boot_args_video, tsc_ratio_from_delta, write_amfi_standin,
         without_serial_arg, write_identity_tables_and_gdt, write_runtime_stub, AMFI_GLOBAL_PA, DEFAULT_ARGS,
     };
-    use anathema_xboot::dt::build_device_tree;
+    use anathema_xboot::dt::{boot_uuid_arg, build_device_tree};
     use anathema_xboot::macho::{
         fake_kc, parse_kernel, parse_xkc_header, patch_prelink_text_segment, rd32, rd64, KBASE,
     };
@@ -40,7 +40,7 @@ mod uefi_app {
         patch_tsc_ratio_site, patch_wait_forever_probe, patch_bus_power_no_ec, USB_HOST_RESOURCES_PROBES, apply_byte_edits, XHCI_PRIMARY_INTERRUPTER, prepare_commpage_enter_blob, prepare_loadkexts_blob,
         relocate_marker_cave, Patch, PatchOutcome, AMD_BACK_PA, AMD_CAVE_PA, AMD_PATCHES,
         AMD_SITE_PA, CP2_PA, DEBUG_BUF_BASE_PA, LOG_AREA_LEN, LOG_AREA_MAGIC, LOG_HDR_LEN, LOG_AREA_PA, LOG_PANIC_LEN, LOG_RING_LEN, LOG_SERIAL_LEN, KPUTC_CAVE_PA, KPUTC_SITE_BYTES, KPUTC_SITE_PA, PE_KPUTC_PA, build_kputc_cave, kputc_site_patch, MSGBUF_PA, MSG_MAGIC, CPUID_FAMILY_PA, CPUID_MODEL_PA, CPUID_STEPPING_PA, CP_INIT_PA,
-        CP_PA, CP_TEXT_INIT_PA, EARLY_VM_PATCHES, FIXED_LOCATOR_PA, AMFI_STANDIN_PATCHES, KEXTD_BUSY_PATCHES, LOAD_INIT_PA, NECP_PATCHES, LOG_PA,
+        CP_PA, CP_TEXT_INIT_PA, EARLY_VM_PATCHES, FIXED_LOCATOR_PA, AMFI_STANDIN_PATCHES, CSR_INTERNAL_PATCHES, KEXTD_BUSY_PATCHES, LOAD_INIT_PA, NECP_PATCHES, LOG_PA,
         MARKER_MAGIC, NOKEXT_PATCHES, TSC_RATIO_SITE_PA, VM_MAP_EXEC_PA, WORK_INTERVAL_PATCHES,
     };
     use core::arch::asm;
@@ -389,7 +389,7 @@ mod uefi_app {
         out
     }
 
-    fn device_tree(id: Option<&anathema_xboot::smbios::Identity>) -> (Vec<u8>, String) {
+    fn device_tree(id: Option<&anathema_xboot::smbios::Identity>, boot_uuid: Option<&str>) -> (Vec<u8>, String) {
         let seed = random_seed();
         let (sa, sb) = unsafe { (rdrand64(), rdrand64()) };
         let mut sysid = [0u8; 16];
@@ -418,7 +418,7 @@ mod uefi_app {
             v.push(0);
             board_id = Some(v);
         }
-        (build_device_tree(&seed, &sysid, &cfg_tables, board_id.as_deref()), note)
+        (build_device_tree(&seed, &sysid, &cfg_tables, board_id.as_deref(), boot_uuid), note)
     }
 
     static mut CP_STORE_VA: u64 = 0;
@@ -900,6 +900,7 @@ mod uefi_app {
         } else {
             args
         };
+        let want_csr_internal = args.split_whitespace().any(|a| a == "anxcsrint=1");
         let want_tsc_patch = fs.read(cstr16!("\\anathema\\xpatch-tsc")).is_ok();
         // "AuthenticAMD": the intel kernel needs its cpu identification patched on amd processors
         let is_amd = {
@@ -1184,7 +1185,7 @@ mod uefi_app {
             },
             Err(_) => (None, String::new()),
         };
-        let (dt, smbios_note) = device_tree(identity.as_ref());
+        let (dt, smbios_note) = device_tree(identity.as_ref(), boot_uuid_arg(&args));
         board_note.push_str(&smbios_note);
         print!("{}", board_note);
         let boot_args_pa = base;
@@ -1512,9 +1513,10 @@ mod uefi_app {
                 install_markers(&mark_blob);
             }
             let empty: &[Patch] = &[];
-            let lists: [&[Patch]; 7] = [
+            let lists: [&[Patch]; 8] = [
                 EARLY_VM_PATCHES,
                 AMFI_STANDIN_PATCHES,
+                if want_csr_internal { CSR_INTERNAL_PATCHES } else { empty },
                 KEXTD_BUSY_PATCHES,
                 NECP_PATCHES,
                 WORK_INTERVAL_PATCHES,

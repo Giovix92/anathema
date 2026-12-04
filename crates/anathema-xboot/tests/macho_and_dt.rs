@@ -1,4 +1,4 @@
-use anathema_xboot::dt::{board_id_value, build_device_tree, format_guid, node};
+use anathema_xboot::dt::{board_id_value, boot_uuid_arg, build_device_tree, format_guid, node};
 use anathema_xboot::macho::{
     fake_kc, parse_kernel, parse_xkc_header, patch_prelink_text_segment, rd32, rd64,
     CPU_TYPE_X86_64, KBASE, LC_FILESET_ENTRY, LC_SEGMENT_64, LC_UNIXTHREAD, MH_MAGIC_64, XKC_MAGIC,
@@ -263,7 +263,7 @@ fn serializes_device_tree_nodes_and_guids() {
 
     let seed = [0x5au8; 64];
     let sysid = [0x11u8; 16];
-    let dt = build_device_tree(&seed, &sysid, &[(acpi20, 0x7fff_1000)], None);
+    let dt = build_device_tree(&seed, &sysid, &[(acpi20, 0x7fff_1000)], None, None);
     let mut dt_off = 0;
     let root = parse_dt_node(&dt, &mut dt_off);
     assert_eq!(dt_off, dt.len());
@@ -304,14 +304,14 @@ fn serializes_device_tree_nodes_and_guids() {
 fn board_id_goes_on_the_root_node() {
     let seed = [0u8; 64];
     let sysid = [0u8; 16];
-    let plain = build_device_tree(&seed, &sysid, &[], None);
+    let plain = build_device_tree(&seed, &sysid, &[], None, None);
     let mut off = 0;
     let root = parse_dt_node(&plain, &mut off);
     assert!(root.props.iter().all(|(n, _)| n != "board-id"));
 
     let id = board_id_value(b"  Mac-E1008331FDC96864\r\n").unwrap();
     assert_eq!(id, b"Mac-E1008331FDC96864\0".to_vec());
-    let dt = build_device_tree(&seed, &sysid, &[], Some(&id));
+    let dt = build_device_tree(&seed, &sysid, &[], Some(&id), None);
     let mut off = 0;
     let root = parse_dt_node(&dt, &mut off);
     assert_eq!(off, dt.len());
@@ -327,4 +327,21 @@ fn board_id_value_rejects_junk() {
     assert_eq!(board_id_value(b"Mac E100"), None);
     assert_eq!(board_id_value(&[b'M'; 65]), None);
     assert_eq!(board_id_value("Mac-é".as_bytes()), None);
+}
+
+#[test]
+fn chosen_carries_the_boot_uuid_from_the_boot_args() {
+    let uuid = "EC448544-7214-4858-BDD5-5065010092B7";
+    let args = "-v rd=uuid boot-uuid=EC448544-7214-4858-BDD5-5065010092B7 serial=3";
+    assert_eq!(boot_uuid_arg(args), Some(uuid));
+    assert_eq!(boot_uuid_arg("-v rd=disk1s1"), None);
+    assert_eq!(boot_uuid_arg("boot-uuid=not-a-uuid"), None);
+
+    let dt = build_device_tree(&[0u8; 64], &[0u8; 16], &[], None, boot_uuid_arg(args));
+    let mut off = 0;
+    let root = parse_dt_node(&dt, &mut off);
+    let chosen = &root.children[0];
+    assert!(chosen
+        .props
+        .contains(&("boot-uuid".into(), b"EC448544-7214-4858-BDD5-5065010092B7\0".to_vec())));
 }

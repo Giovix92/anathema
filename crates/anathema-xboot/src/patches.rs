@@ -452,6 +452,16 @@ pub const EARLY_VM_PATCHES: &[Patch] = &[
     },
 ];
 
+// opt-in (xargs.txt has anxcsrint=1), applied after AMFI_STANDIN_PATCHES since it rewrites its csrctl stub.
+// 27's SecurityAgent accepts any caller when csr_check(CSR_ALLOW_APPLE_INTERNAL) passes, so our ad-hoc
+// loginwindow gets in while SecurityAgent stays Apple-signed, which authd requires.
+pub const CSR_INTERNAL_PATCHES: &[Patch] = &[Patch {
+    va: 0xffff_ff80_007b_959b,
+    expect: &[0xba, 0x02, 0x00, 0x00, 0x00],
+    replace: &[0xba, 0x12, 0x00, 0x00, 0x00],
+    why: "csrctl: programs are also told allow-apple-internal",
+}];
+
 /// Applies a single `Patch` inside a flat memory slice whose start maps to `buf_base_va`.
 pub fn apply_patch_in_buf(buf: &mut [u8], buf_base_va: u64, patch: &Patch) -> PatchOutcome {
     let Some(off_u64) = patch.va.checked_sub(buf_base_va) else {
