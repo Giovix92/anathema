@@ -23,6 +23,7 @@ fn run() -> Result<(), String> {
     let (mut efi, mut kernel, mut xkc, mut out, mut gpt_out, mut size_mib, mut cache) =
         (None, None, None, None, None, 200u64, None);
     let (mut helper, mut payload, mut apfs) = (None, None, None);
+    let mut puts: Vec<(String, PathBuf)> = Vec::new();
     while let Some(a) = args.next() {
         let mut val = || args.next().ok_or(format!("{a} needs a value"));
         match a.as_str() {
@@ -35,8 +36,13 @@ fn run() -> Result<(), String> {
             "--payload" => payload = Some(PathBuf::from(val()?)),
             "--apfs" => apfs = Some(PathBuf::from(val()?)),
             "--cache" => cache = Some(PathBuf::from(val()?)),
+            "--put" => {
+                let v = val()?;
+                let (name, file) = v.split_once('=').ok_or("--put takes NAME=FILE (NAME goes in anathema/)")?;
+                puts.push((format!("anathema/{name}"), PathBuf::from(file)));
+            }
             "--size-mib" => size_mib = val()?.parse().map_err(|e| format!("--size-mib: {e}"))?,
-            _ => return Err(format!("unknown argument {a}; usage: anathema-esp --efi F (--kernel F --xkc F | --cache DIR) [--out esp.img] [--gpt-out disk.img] [--apfs F] [--payload F] [--helper F] [--size-mib 200]")),
+            _ => return Err(format!("unknown argument {a}; usage: anathema-esp --efi F (--kernel F --xkc F | --cache DIR) [--out esp.img] [--gpt-out disk.img] [--apfs F] [--payload F] [--helper F] [--put NAME=FILE]... [--size-mib 200]")),
         }
     }
     if out.is_none() && gpt_out.is_none() {
@@ -64,7 +70,12 @@ fn run() -> Result<(), String> {
         }
         None => KernelFiles { xkernel: read(kernel, "kernel")?, xkc: read(xkc, "xkc")? },
     };
-    let files: Vec<FileSpec> = kernel_files::esp_files(&efi, &k);
+    let extra: Vec<(String, Vec<u8>)> = puts
+        .into_iter()
+        .map(|(name, p)| std::fs::read(&p).map(|d| (name, d)).map_err(|e| format!("cannot read {}: {e}", p.display())))
+        .collect::<Result<_, _>>()?;
+    let mut files: Vec<FileSpec> = kernel_files::esp_files(&efi, &k);
+    files.extend(extra.iter().map(|(path, data)| FileSpec { path, data }));
     let sectors = (size_mib << 20) / fat32::SECTOR;
     let esp_img = fat32::image(&fat32::build(sectors, 0, "ANATHEMA", &files)?, sectors);
 

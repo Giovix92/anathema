@@ -25,7 +25,8 @@ step ping;      ping -c 3 8.8.8.8 > ping.txt 2>&1
 step pingname;  ping -c 3 apple.com > pingname.txt 2>&1
 step http;      curl -sSv -o /dev/null --max-time 20 http://captive.apple.com > curlhttp.txt 2>&1
 step https;     curl -sSv -o /dev/null --max-time 20 https://www.apple.com > curl.txt 2>&1
-step ps;        ps axww > ps.txt 2>&1
+step ps;        ps -axww -o pid,stat,wchan,time,command > ps.txt 2>&1
+step launchd;   { launchctl list; echo; for j in com.apple.mDNSResponder com.apple.logd com.apple.timed; do launchctl print system/$j 2>&1 | head -60; echo; done; } > launchd.txt 2>&1
 
 # log show hung before: give it 90 seconds at most
 step "log (up to 90 s)"
@@ -34,6 +35,20 @@ p=$!
 i=0
 while kill -0 $p 2>/dev/null && [ $i -lt 90 ]; do sleep 1; i=$((i + 1)); done
 kill $p 2>/dev/null
+
+# DNS without mDNSResponder (dig/nslookup ask the router themselves), TLS without DNS (1.1.1.1's certificate
+# names its address), then whether restarting the stuck mDNSResponder brings names back
+step dns2
+{
+  for t in dig nslookup host dscacheutil sample spindump; do echo "$t: $(command -v $t)"; done
+  echo; echo "== dig"; dig +time=3 +tries=1 apple.com @192.168.1.1 2>&1
+  echo; echo "== nslookup"; nslookup -timeout=3 apple.com 192.168.1.1 2>&1
+  echo; echo "== https by address"; curl -sSv -o /dev/null --max-time 15 https://1.1.1.1/ 2>&1 | grep -v '^[{}>]'
+  echo; echo "== restart mDNSResponder"; killall -9 mDNSResponder; sleep 5
+  ps -axww -o pid,stat,wchan,command | grep -i '[m]DNS'
+  ping -c 1 -t 5 apple.com 2>&1
+  sleep 5; ps -axww -o pid,stat,wchan,command | grep -i '[m]DNS'
+} > dns2.txt 2>&1
 
 sync
 echo "dump: done. Shut down, boot Windows and run tuf-esp.ps1 -Get"

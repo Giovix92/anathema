@@ -341,7 +341,55 @@ mod uefi_app {
         out
     }
 
-    fn device_tree(board_id: Option<&[u8]>) -> Vec<u8> {
+    /// Points the SMBIOS entries of `cfg_tables` at a copy of the firmware's tables that names `id` as the
+    /// product (see smbios.rs). Returns a line for the screen and boot.log.
+    fn mac_smbios(cfg_tables: &mut [([u8; 16], u64)], id: &anathema_xboot::smbios::Identity) -> String {
+        use anathema_xboot::smbios::*;
+        let find = |g: [u8; 16]| cfg_tables.iter().position(|e| e.0 == g && e.1 != 0);
+        let (i2, i3) = (find(SMBIOS_GUID), find(SMBIOS3_GUID));
+        let eps = |i: Option<usize>, n: usize| i.map(|i| unsafe { core::slice::from_raw_parts(cfg_tables[i].1 as *const u8, n) });
+        let (e2, e3) = (eps(i2, 0x1f).filter(|e| eps2_table(e).is_some()), eps(i3, 0x18).filter(|e| eps3_table(e).is_some()));
+        let Some((at, len)) = e3.and_then(eps3_table).or_else(|| e2.and_then(eps2_table)) else {
+            return String::from("smbios: no tables found, product names left alone\n");
+        };
+        let src = unsafe { core::slice::from_raw_parts(at as *const u8, len) };
+        let Some(t) = rewrite_table(src, id) else {
+            return alloc::format!("smbios: table at {:#x} is malformed, left alone\n", at);
+        };
+        let Ok(mem) = boot::allocate_pages(
+            AllocateType::MaxAddress(0xffff_ffff),
+            MemoryType::ACPI_RECLAIM,
+            pages(0x40 + t.bytes.len() as u64),
+        ) else {
+            return String::from("smbios: no memory for the copy, left alone\n");
+        };
+        let base = mem.as_ptr() as u64;
+        let table_at = base + 0x40;
+        let mut out = alloc::format!("smbios: table copied to {:#x}", table_at);
+        unsafe {
+            core::ptr::write_bytes(base as *mut u8, 0, 0x40);
+            core::ptr::copy_nonoverlapping(t.bytes.as_ptr(), table_at as *mut u8, t.bytes.len());
+            if let (Some(i), Some(e)) = (i2, e2.and_then(|e| eps2_for(e, &t, table_at))) {
+                core::ptr::copy_nonoverlapping(e.as_ptr(), base as *mut u8, e.len());
+                cfg_tables[i].1 = base;
+                out.push_str(", 2.x entry");
+            }
+            if let (Some(i), Some(e)) = (i3, e3.and_then(|e| eps3_for(e, &t, table_at))) {
+                core::ptr::copy_nonoverlapping(e.as_ptr(), (base + 0x20) as *mut u8, e.len());
+                cfg_tables[i].1 = base + 0x20;
+                out.push_str(", 3.x entry");
+            }
+        }
+        let _ = writeln!(
+            out,
+            "; system product {}, baseboard product {}",
+            if t.renamed.0 { "renamed" } else { "kept" },
+            if t.renamed.1 { "renamed" } else { "not found" }
+        );
+        out
+    }
+
+    fn device_tree(id: Option<&anathema_xboot::smbios::Identity>) -> (Vec<u8>, String) {
         let seed = random_seed();
         let (sa, sb) = unsafe { (rdrand64(), rdrand64()) };
         let mut sysid = [0u8; 16];
@@ -362,7 +410,15 @@ mod uefi_app {
                 }
             }
         }
-        build_device_tree(&seed, &sysid, &cfg_tables, board_id)
+        let mut note = String::new();
+        let mut board_id = None;
+        if let Some(id) = id {
+            note = mac_smbios(&mut cfg_tables, id);
+            let mut v = id.board_id.clone();
+            v.push(0);
+            board_id = Some(v);
+        }
+        (build_device_tree(&seed, &sysid, &cfg_tables, board_id.as_deref()), note)
     }
 
     static mut CP_STORE_VA: u64 = 0;
@@ -1111,20 +1167,26 @@ mod uefi_app {
         if want_amd_patch {
             add_amd_cpu_ssdt(fs.read(cstr16!("\\anathema\\xacpiforce")).is_ok());
         }
-        // \anathema\xboardid: a supported Mac's board ID for the device tree root, so the macOS installer
-        // accepts the machine (it reads IODeviceTree:/ board-id; outside a VM nothing else names one)
-        let (board_id, board_note) = match fs.read(cstr16!("\\anathema\\xboardid")) {
-            Ok(d) => match anathema_xboot::dt::board_id_value(&d) {
-                Some(v) => {
-                    let note = alloc::format!("board-id: {}\n", String::from_utf8_lossy(&v[..v.len() - 1]));
-                    (Some(v), note)
+        // \anathema\xboardid: a supported Mac's board ID and optionally its model ("Mac-... MacBookPro16,1"),
+        // so the macOS installer accepts the machine. They go on the device tree root and into a copy of the
+        // SMBIOS tables, because AppleSMBIOS replaces the root's board-id and model with the SMBIOS products.
+        let (identity, mut board_note) = match fs.read(cstr16!("\\anathema\\xboardid")) {
+            Ok(d) => match anathema_xboot::smbios::parse_identity(&d) {
+                Some(id) => {
+                    let note = alloc::format!(
+                        "board-id: {}, model: {}\n",
+                        String::from_utf8_lossy(&id.board_id),
+                        id.model.as_deref().map_or(alloc::borrow::Cow::Borrowed("(firmware's)"), String::from_utf8_lossy)
+                    );
+                    (Some(id), note)
                 }
-                None => (None, String::from("board-id: \\anathema\\xboardid is not a board id, left out\n")),
+                None => (None, String::from("board-id: \\anathema\\xboardid is not \"board-id [model]\", left out\n")),
             },
             Err(_) => (None, String::new()),
         };
+        let (dt, smbios_note) = device_tree(identity.as_ref());
+        board_note.push_str(&smbios_note);
         print!("{}", board_note);
-        let dt = device_tree(board_id.as_deref());
         let boot_args_pa = base;
         let dt_pa = base + 0x1000;
         let mmap_pa = align_up(dt_pa + dt.len() as u64, 0x1000);
