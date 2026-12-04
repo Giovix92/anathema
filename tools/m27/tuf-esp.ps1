@@ -7,11 +7,13 @@
 #            hangs without panicking still leaves its kernel log for -Get; -Timed 0 removes it
 #   -ArgsFile F  copy D:\anathema-cache\F to \anathema\xargs.txt (another set of boot args)
 #   -Kc F    copy D:\anathema-cache\F to \anathema\xkc.bin (another kext collection), checked by hash
+#   -Fixes off|on  off: put \anathema\xnousbhandoff and \anathema\xkeepiommu on the stick, so the loader skips the
+#            xhci handoff and leaves the amd iommu on (to test whether they are needed); on: remove them
 #   -Get     copy report.txt, kernel-prev.log, boot.log and the Recovery Terminal dumps (dmesg.txt, ioreg.txt, hid.txt) to D:\anathema-cache\tuf-report\<time>
 # Usage: powershell -ExecutionPolicy Bypass -File D:\anathema-cache\tuf-esp.ps1 -Get
 # It needs administrator rights. Started from a normal PowerShell it asks for them (UAC), waits for the elevated
 # copy and prints its output; that output is also kept in D:\anathema-cache\tuf-esp-last.log.
-param([switch]$Diag, [switch]$Normal, [switch]$Get, [switch]$Loader, [int]$Timed = -1, [string]$ArgsFile = '', [string]$Kc = '')
+param([switch]$Diag, [switch]$Normal, [switch]$Get, [switch]$Loader, [int]$Timed = -1, [string]$ArgsFile = '', [string]$Kc = '', [ValidateSet('', 'off', 'on')][string]$Fixes = '')
 $ErrorActionPreference = 'Stop'
 $cache = 'D:\anathema-cache'
 $log = "$cache\tuf-esp-last.log"
@@ -81,6 +83,13 @@ $body = {
             Copy-Item $src $dst -Force
             if ((Get-FileHash $src).Hash -ne (Get-FileHash $dst).Hash) { throw 'the kext collection on the stick does not match' }
             "kext collection from ${Kc} ($((Get-Item $dst).Length) bytes, sha256 $((Get-FileHash $dst).Hash.Substring(0, 16).ToLower()))"
+        }
+        if ($Fixes -eq 'off') {
+            foreach ($f in 'xnousbhandoff', 'xkeepiommu') { if (-not (Test-Path "$a\$f")) { New-Item -ItemType File "$a\$f" | Out-Null } }
+            'xhci handoff and iommu shutdown off (xnousbhandoff, xkeepiommu)'
+        } elseif ($Fixes -eq 'on') {
+            foreach ($f in 'xnousbhandoff', 'xkeepiommu') { if (Test-Path "$a\$f") { Remove-Item "$a\$f" } }
+            'xhci handoff and iommu shutdown on'
         }
         if ($Timed -gt 0) {
             Set-Content -NoNewline -Encoding ascii "$a\xstop" "T$Timed"
