@@ -4,7 +4,7 @@
 # Recovery Terminal:  mkdir /tmp/e   then   mount_msdos /dev/disk1s1 /tmp/e   then   sh /tmp/e/anathema/stuck.sh
 
 cd "$(dirname "$0")" || exit 1
-rm -f stuck.txt stuck-ps.txt sample-*.txt spin-*.txt
+rm -f stuck.txt stuck-ps.txt sample-*.txt spin-*.txt ia.txt
 echo "stuck: writing to $(pwd)"
 
 # runs "$@" for at most $T seconds
@@ -31,5 +31,24 @@ for n in mDNSResponder timed; do
     echo
   } >> stuck.txt 2>&1
 done
+# the installer: "cannot be installed on this computer" means its IA.bundle plugin did not load; the reason goes
+# to NSLog, which only reaches stderr when CFLOG_FORCE_STDERR is set (no logd here). The app quits on its own
+# once the alert is dismissed; it is killed after 40 s otherwise.
+echo "stuck: installer (up to 40 s, leave its alert open)"
+{
+  app=
+  for a in /*.app /Applications/*.app /System/Installation/*.app; do
+    case "$a" in *Install*macOS*) app="$a" ;; esac
+  done
+  echo "app: $app"
+  ls -la "$app/Contents/MacOS" "$app/Contents/PlugIns" "$app/Contents/PlugIns/IA.bundle/Contents/MacOS"
+  echo "== run"
+  for x in "$app"/Contents/MacOS/*; do
+    export CFLOG_FORCE_STDERR=1 OS_ACTIVITY_DT_MODE=1
+    T=40
+    limited "$x"
+  done
+} > ia.txt 2>&1
+
 sync
 echo "stuck: done. Shut down, boot Windows and run tuf-esp.ps1 -Get"
