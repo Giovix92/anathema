@@ -54,9 +54,12 @@ $body = {
         if ($Get) {
             $out = Join-Path $cache ('tuf-report\' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
             New-Item -ItemType Directory -Force $out | Out-Null
-            foreach ($f in 'report.txt', 'kernel-prev.log', 'boot.log', 'xargs.txt', 'xstop', 'dmesg.txt', 'ioreg.txt', 'hid.txt') {
+            foreach ($f in 'report.txt', 'kernel-prev.log', 'boot.log', 'xargs.txt', 'xstop', 'xboardid') {
                 if (Test-Path "$a\$f") { Copy-Item "$a\$f" $out; "copied $f" } else { "no $f" }
             }
+            # whatever was saved from the Recovery Terminal (dmesg.txt, ioreg.txt, ping.txt, install.log, ...)
+            Get-ChildItem $a -File | Where-Object { $_.Extension -in '.txt', '.log' -and $_.Name -notin 'report.txt', 'kernel-prev.log', 'boot.log', 'xargs.txt' } |
+                ForEach-Object { Copy-Item $_.FullName $out; "copied $($_.Name) ($($_.Length) bytes)" }
             "saved in $out"
         }
         if ($Diag) {

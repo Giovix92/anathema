@@ -516,3 +516,8 @@ and turns the USB SMIs off. It prints each controller's registers before and aft
 - The loader now reads `\anathema\xboardid` and puts that board ID on the device tree root (the model stays
   `Anathema1,1`); boot.log and the screen show it. The TUF stick uses MacBookPro16,1's `Mac-E1008331FDC96864`
   (`tuf-esp.ps1 -BoardId <id>`, `-BoardId off`). Loader sha256 916d3c547aa810f2.
+- Run 2026-12-04 14:08 (loader 916d3c547aa810f2, `kc-input-eth.bin`, board-id file): `board-id:
+  Mac-E1008331FDC96864` in boot.log. Ethernet works: en0 links at 1 Gbit, DHCP gives 192.168.1.79, `ping 8.8.8.8`
+  has no loss (Recovery's menu bar has no wired icon). Safari still cannot open pages and the installer still says
+  the Mac is not supported; next run saves `/var/log/install.log`, DNS and curl output. The RTC reads as UTC but
+  Windows keeps local time, so the clock is one hour ahead (one earlier boot read the year as 2027).
