@@ -465,3 +465,14 @@ and turns the USB SMIs off. It prints each controller's registers before and aft
   its own 16 personalities (123 KB, Apple USB/SPI keyboards and trackpads) push the prelink plist past the
   512 KB reserve (466 KB before, 479 KB now). The VoodooI2C personality carries the match. Roots are in
   `D:/anathema-cache/input-kexts/roots.txt`. The block now ends at 0x2afa000, 5 MB below the log area.
+- Result: the trackpad buttons work, the pointer does not move. Movement comes from `MultitouchHID.plugin`
+  (inside AppleMultitouchDriver.kext, on the Recovery root), which `hidd` loads from the personality's
+  `IOCFPlugInTypes`. It needs IOHIDFamily's event-service user client, which checks entitlements with
+  `IOUserClient::copyClientEntitlement`. With no AMFI that returns NULL, so the client is refused. Buttons are
+  dispatched by the kernel driver and get through.
+- Entitlement shim, as in upstream #34: copies of lifs, CoreAnalyticsFamily, IOHIDFamily and IOGraphicsFamily
+  (25G342) in `D:/anathema-cache/input-kexts/ext_ent`, with the import
+  `__ZN12IOUserClient21copyClientEntitlementEP4taskPKc` renamed to `__ZN9OSBoolean11withBooleanEb`
+  (NUL-padded). Build: `EXT_FIRST="<ext> <ext_ent>" mkkc.sh` with the same roots and `--strip`. Same 69 kexts
+  at the same addresses as before. 60 bytes change, all inside those four kexts. The xHCI interrupter
+  signatures still match. On the stick as `kc-input-ent.bin` (sha256 aaec8ede4bd82089).
