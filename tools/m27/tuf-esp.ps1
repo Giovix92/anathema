@@ -7,7 +7,7 @@
 #            hangs without panicking still leaves its kernel log for -Get; -Timed 0 removes it
 #   -ArgsFile F  copy D:\anathema-cache\F to \anathema\xargs.txt (another set of boot args)
 #   -Kc F    copy D:\anathema-cache\F to \anathema\xkc.bin (another kext collection), checked by hash
-#   -Get     copy report.txt, kernel-prev.log and boot.log to D:\anathema-cache\tuf-report\<time>
+#   -Get     copy report.txt, kernel-prev.log, boot.log and the Recovery Terminal dumps (dmesg.txt, ioreg.txt, hid.txt) to D:\anathema-cache\tuf-report\<time>
 # Usage: powershell -ExecutionPolicy Bypass -File D:\anathema-cache\tuf-esp.ps1 -Get
 # It needs administrator rights. Started from a normal PowerShell it asks for them (UAC), waits for the elevated
 # copy and prints its output; that output is also kept in D:\anathema-cache\tuf-esp-last.log.
@@ -50,7 +50,7 @@ $body = {
         if ($Get) {
             $out = Join-Path $cache ('tuf-report\' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
             New-Item -ItemType Directory -Force $out | Out-Null
-            foreach ($f in 'report.txt', 'kernel-prev.log', 'boot.log', 'xargs.txt', 'xstop') {
+            foreach ($f in 'report.txt', 'kernel-prev.log', 'boot.log', 'xargs.txt', 'xstop', 'dmesg.txt', 'ioreg.txt', 'hid.txt') {
                 if (Test-Path "$a\$f") { Copy-Item "$a\$f" $out; "copied $f" } else { "no $f" }
             }
             "saved in $out"
