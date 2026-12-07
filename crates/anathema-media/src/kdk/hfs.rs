@@ -204,4 +204,24 @@ impl Hfs {
         }
         bail!("{path}: empty path")
     }
+
+    /// Names in the folder at `path`, with their data fork sizes (`None` for folders).
+    pub fn list_dir(&self, path: &str) -> Result<Vec<(String, Option<u64>)>> {
+        let mut parent = ROOT_FOLDER;
+        for part in path.split('/').filter(|p| !p.is_empty()) {
+            match self.catalog.get(&(parent, part.to_string())) {
+                Some(Record::Folder(id)) => parent = *id,
+                Some(Record::File { .. }) => bail!("{path}: {part} is a file"),
+                None => bail!("{path}: {part} not found on the volume"),
+            }
+        }
+        let mut out: Vec<(String, Option<u64>)> = self
+            .catalog
+            .iter()
+            .filter(|((p, _), _)| *p == parent)
+            .map(|((_, n), r)| (n.clone(), match r { Record::Folder(_) => None, Record::File { data, .. } => Some(data.logical) }))
+            .collect();
+        out.sort();
+        Ok(out)
+    }
 }

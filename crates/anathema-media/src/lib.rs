@@ -1,3 +1,4 @@
+pub mod aa;
 pub mod aea;
 pub mod apfs;
 pub mod codec;
@@ -12,3 +13,4 @@ pub mod manifest;
 pub mod plist;
 pub mod readat;
 pub mod zip;
+pub mod tahoe;

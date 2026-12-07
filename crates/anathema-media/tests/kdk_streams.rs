@@ -190,12 +190,13 @@ mod task7 {
     fn pins_match_the_design() {
         assert_eq!(pin::KDK_TAHOE.build, "25G342");
         assert_eq!(pin::KDK_TAHOE.size, 1_181_028_172);
-        assert_eq!(pin::KDK_27.build, "26B131");
-        assert_eq!(pin::KDK_27.url, "https://github.com/dortania/KdkSupportPkg/releases/download/26B131/Kernel_Debug_Kit_27.2.1_build_26B131.dmg");
-        assert_eq!(pin::KDK_27.sha256, "287377a4c52ae3ad04476a35195fc143129a18a2d34cd585cbec7b35cfc42c81");
-        assert_eq!(pin::KERNEL_SHA256, "3c9317518535791503970fbec322b9bba70e91f3a233536205ccd77b047ffc83");
-        assert_eq!(pin::uuid_string(&pin::KERNEL_UUID), "037E7B86-0AC8-3C67-AFB8-7C2C86435E9A");
-        assert_eq!(pin::by_build("26B131").map(|k| k.size), Some(1_251_401_698));
+        assert_eq!(pin::KDK_27.build, "26C5056a");
+        assert_eq!(pin::KDK_27.url, "https://github.com/dortania/KdkSupportPkg/releases/download/26C5056a/Kernel_Debug_Kit_27.3_build_26C5056a.dmg");
+        assert_eq!(pin::KDK_27.sha256, "4eabf294cc8f69b881a9d8292b5fbf2ac28765bae48db9a2a9591b077f7d07c7");
+        assert_eq!(pin::KERNEL_SHA256, "1ca826ab553b7a75bc4309705f70131bc29a7fb2f4b720fdfef0687e2bb936da");
+        assert_eq!(pin::uuid_string(&pin::KERNEL_UUID), "25A80498-96C2-3F44-993F-060B5B3734D6");
+        assert_eq!(pin::by_build("26C5056a").map(|k| k.size), Some(1_258_924_518));
+        assert!(pin::by_build("26B131").is_none());
         assert!(pin::by_build("26B123").is_none());
     }
 

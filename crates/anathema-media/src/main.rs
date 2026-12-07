@@ -1,5 +1,5 @@
 use anathema_media::readat::{FileAt, ReadAt};
-use anathema_media::{aea, apfs, dsc, download, feed, hash, http, im4p, manifest, zip};
+use anathema_media::{aea, apfs, dsc, download, feed, hash, http, im4p, manifest, tahoe, zip};
 use anyhow::{bail, Context, Result};
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -106,6 +106,17 @@ fn pick_volume<'a>(c: &'a apfs::Container, a: &Args) -> Result<apfs::Volume<'a>>
     }
 }
 
+struct Sha256Sink(sha2::Sha256);
+impl Write for Sha256Sink {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        sha2::Digest::update(&mut self.0, b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 fn run(args: Vec<String>) -> Result<()> {
     let cmd = args.first().map(String::as_str).unwrap_or("help");
     let a = Args::parse(&args[1.min(args.len())..]);
@@ -169,7 +180,7 @@ fn run(args: Vec<String>) -> Result<()> {
                     eprintln!();
                     println!("{} files, {} bytes, longest path {}", r.files, r.bytes, r.longest_path);
                 }
-                _ => bail!("usage: kdk fetch <25G342|26B131> [--out DIR] | kdk extract <dmg> <outdir>"),
+                _ => bail!("usage: kdk fetch <25G342|26C5056a> [--out DIR] | kdk extract <dmg> <outdir>"),
             }
         }
         "ls" => {
@@ -276,6 +287,45 @@ fn run(args: Vec<String>) -> Result<()> {
             } else {
                 println!("{} {} bytes mode {:o}", path, ino.logical_size(), ino.mode);
             }
+        }
+        "fsmanifest" => {
+            let img = a.pos.first().context("usage: fsmanifest <image> [--volume N] [--snapshot live|XID]")?;
+            let c = apfs::Container::open(Box::new(FileAt::open(Path::new(img))?))?;
+            let v = pick_volume(&c, &a)?;
+            let out = std::io::stdout();
+            let mut out = BufWriter::new(out.lock());
+            writeln!(out, "path\ttype\tmode\tsize\tsha256_or_target")?;
+            let mut stack = vec![(String::new(), 2u64)];
+            while let Some((dir, id)) = stack.pop() {
+                for d in v.list_dir(id)? {
+                    let path = format!("{dir}/{}", d.name);
+                    let i = v.inode(d.id)?;
+                    if i.is_dir() {
+                        writeln!(out, "{path}\td\t{:o}\t0\t", i.mode & 0o7777)?;
+                        stack.push((path, d.id));
+                    } else if i.is_symlink() {
+                        writeln!(out, "{path}\tl\t{:o}\t0\t{}", i.mode & 0o7777, v.readlink(&i).unwrap_or_default())?;
+                    } else if i.is_file() {
+                        let mut h = Sha256Sink(<sha2::Sha256 as sha2::Digest>::new());
+                        match v.write_file(&i, &mut h, &mut |_| {}) {
+                            Ok(n) => writeln!(out, "{path}\tf\t{:o}\t{n}\t{}", i.mode & 0o7777, hash::hex(&sha2::Digest::finalize(h.0)))?,
+                            Err(e) => {
+                                // not decodable here: hash the stored form (decmpfs header + resource fork) so images still compare exactly
+                                let mut raw = Sha256Sink(<sha2::Sha256 as sha2::Digest>::new());
+                                for x in ["com.apple.decmpfs", "com.apple.ResourceFork"] {
+                                    if let Ok(Some(b)) = v.xattr(i.id, x) {
+                                        raw.write_all(&b)?;
+                                    }
+                                }
+                                writeln!(out, "{path}\tf\t{:o}\t{}\tRAW:{} ({e:#})", i.mode & 0o7777, i.logical_size(), hash::hex(&sha2::Digest::finalize(raw.0)))?
+                            }
+                        }
+                    } else {
+                        writeln!(out, "{path}\t?\t{:o}\t0\t", i.mode)?;
+                    }
+                }
+            }
+            out.flush()?;
         }
         "extract" => {
             let img = a.pos.first().context("usage: extract <image> <path> --out <file>")?;
@@ -410,9 +460,50 @@ fn run(args: Vec<String>) -> Result<()> {
             eprintln!();
             println!("{n} bytes -> {outp}");
         }
+        "basesystem-extract" => {
+            let usage = "usage: basesystem-extract --dmg <SharedSupport.dmg|InstallAssistant.pkg|Install macOS.app> --out <raw.apfs> [--build 25G342|any]";
+            let src = a.opt("dmg").or_else(|| a.opt("src")).context(usage)?;
+            let outp = a.opt("out").context(usage)?;
+            let build = a.opt("build").unwrap_or("25G342");
+            let build = (build != "any").then_some(build);
+            let mut last = std::time::Instant::now();
+            let n = tahoe::basesystem_extract(Path::new(src), Path::new(outp), build, &mut |n, total| {
+                if last.elapsed() > std::time::Duration::from_secs(2) {
+                    eprint!("\r{:.2} of {:.2} GB   ", n as f64 / 1e9, total as f64 / 1e9);
+                    last = std::time::Instant::now();
+                }
+            })?;
+            eprintln!();
+            println!("{n} bytes -> {outp}");
+        }
+        "tahoe-extract" => {
+            let usage = "usage: tahoe-extract --dmg <SharedSupport.dmg|InstallAssistant.pkg|Install macOS.app> --manifest-dir DIR --out DIR [--build 25G342]";
+            let src = a.opt("dmg").or_else(|| a.opt("src")).context(usage)?;
+            let mdir = a.opt("manifest-dir").context(usage)?;
+            let outd = a.opt("out").context(usage)?;
+            let build = a.opt("build").unwrap_or("25G342");
+            let build = (build != "any").then_some(build);
+            let t = std::time::Instant::now();
+            let mut last = std::time::Instant::now();
+            let r = tahoe::extract(Path::new(src), Path::new(mdir), Path::new(outd), build, &mut |n, total| {
+                if last.elapsed() > std::time::Duration::from_secs(2) {
+                    eprint!("\r{:.2} of {:.2} GB   ", n as f64 / 1e9, total as f64 / 1e9);
+                    last = std::time::Instant::now();
+                }
+            })?;
+            println!(
+                "{} files, {} symlinks, {:.2} GB written from {} archive entries in {:.0}s; sha256 verified against the manifests{}",
+                r.files,
+                r.symlinks,
+                r.bytes as f64 / 1e9,
+                r.entries,
+                t.elapsed().as_secs_f64(),
+                if r.repeated > 0 { format!(" ({} paths occur more than once, the last one is kept)", r.repeated) } else { String::new() }
+            );
+        }
         _ => {
             eprintln!(
-                "usage: anathema-media <command>\n  list [--product P]\n  products\n  resolve [--product P] [--build B]\n  download [--product P] [--build B] [--out DIR]\n  kdk fetch <25G342|26B131> [--out DIR]\n  kdk extract <dmg> <outdir>\n  ls [ipsw|url]\n  manifest [ipsw|url] [--product P] [--class C] [--variant V]\n  im4p <ipsw|url> <member> [out]\n  aea-info <ipsw|url> <member>\n  decrypt <ipsw|url> <member> --out FILE\n  extract-member <ipsw|url> <member> --out FILE"
+                "usage: anathema-media <command>\n  list [--product P]\n  products\n  resolve [--product P] [--build B]\n  download [--product P] [--build B] [--out DIR]\n  kdk fetch <25G342|26C5056a> [--out DIR]\n  kdk extract <dmg> <outdir>\n  ls [ipsw|url]\n  manifest [ipsw|url] [--product P] [--class C] [--variant V]\n  im4p <ipsw|url> <member> [out]\n  aea-info <ipsw|url> <member>\n  decrypt <ipsw|url> <member> --out FILE\n  extract-member <ipsw|url> <member> --out FILE\n  tahoe-extract --dmg <dmg|pkg|app> --manifest-dir DIR --out DIR [--build 25G342|any]\n  basesystem-extract --dmg <dmg|pkg|app> --out FILE [--build 25G342|any]\n  volumes <image>\n  fsls <image> [path]\n  fsmanifest <image>\n  extract <image> <path> --out FILE"
             );
         }
     }
