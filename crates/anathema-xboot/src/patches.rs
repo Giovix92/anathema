@@ -306,6 +306,12 @@ pub const AMFI_STANDIN_PATCHES: &[Patch] = &[
         replace: &[0x31, 0xc0, 0x90, 0x90, 0x90],
         why: "exec: skip the sandbox jit question asked while the new process is not current yet (the real sandbox panics on that). the answer only picked which discarded entitlement lookups ran, the result is the large-file-virtual-addressing entitlement either way",
     },
+    Patch {
+        va: 0xffffff8000828f27,
+        expect: &[0x75, 0x21],
+        replace: &[0xeb, 0x21],
+        why: "get_lockdown_mode_state: do not sleep until lockdown mode init is done. on x86 that init waits for the IONVRAM resource, there is no nvram driver here, so every caller (getifaddrs in mDNSResponder, so all name lookups) slept forever. the state stays 0 (off). 26B131 address of upstream 72ff462",
+    },
 ];
 
 // always applied: StartIOKitMatching() ends with getRegistryRoot()->adjustBusy(1), a busy count the kernel
