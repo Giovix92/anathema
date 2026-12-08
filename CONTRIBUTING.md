@@ -1,16 +1,16 @@
-# Contributing to Anathema
+# Contributing to the real-hardware fork
 
-Anathema boots macOS 27 on PCs with its own loader. Come say hi in the Discord first: https://discord.gg/ZSQxYC8RT7
+This fork of Anathema boots macOS on real PCs with its own loader; see the [README](README.md). Everything happens on GitHub: https://github.com/Giovix92/anathema
 
 ## Ways to help
-- **Test on real hardware.** Tell us your CPU, board, GPU and what happens in the `hardware-support` channel. Photos of the boot screen are gold.
-- **Pick something from [TODO.md](TODO.md).** Say in `dev-talk` which one you take so nobody doubles up.
-- **Report bugs.** Use `bug-reports` with the exact boot text and your hardware.
-- **Suggest ideas** in `ideas`.
+- **Test on real hardware.** Open an issue with your CPU, board or laptop model, GPU, storage, the stick's `boot.log` and a photo of where it stopped. Leave out serial numbers and MAC addresses.
+- **Pick something from [TODO.md](TODO.md).** Say in an issue which one you take so nobody doubles up.
+- **Report bugs** as issues, with the exact boot text and your hardware.
+- Loader fixes that apply to upstream too are also welcome at https://github.com/summythq/anathema.
 
 ## Working on the code
 - `crates/anathema-xboot` is the UEFI loader that starts the kernel. `tools/` has the scripts that build the kext collection, the root image and the test disks (see [tools/README.md](tools/README.md)).
-- Test in an emulator first (QEMU). See `tools/xrun.sh` and `tools/rundisk.sh`. A boot takes several minutes in the emulator, so run several at once.
+- QEMU (`tools/xrun.sh`, `tools/rundisk.sh`) is fine for a first check, but a change here is only done once it has booted on a real PC. Say which machine in the pull request.
 - Keep changes small and focused, one idea per pull request.
 - Commit messages: short and lowercase, for example `xboot: fix tsc ratio on zen`.
 - Please don't add Apple binaries or keys to the repo. The build tools fetch what they need.

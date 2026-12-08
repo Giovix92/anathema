@@ -1,6 +1,6 @@
 # TODO
 
-Open work, roughly in order. Pick one and say so in `dev-talk`.
+Open work, roughly in order. Pick one and say so in a GitHub issue.
 
 ## Getting to the installer
 - [ ] **WindowServer on real hardware.** The current blocker: launchd's `posix_spawn` of WindowServer fails with errno 2 (`ENOENT`). Suspected cause: the macOS 27 kernel running with a userspace from a different build. Not confirmed. In QEMU WindowServer now starts and stays up; those fixes have not been tried on the real PC.

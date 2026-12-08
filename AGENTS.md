@@ -1,10 +1,10 @@
-GIVE THIS TO YOUR AI  (anathema contributor brief, updated 2026-11-29)
+GIVE THIS TO YOUR AI  (anathema real-hardware fork, contributor brief, updated 2026-12-08)
 
 Paste this whole file to your AI assistant before it touches the repo. It is short on purpose.
 
 1. WHAT ANATHEMA IS
 Anathema starts Apple's real Intel macOS 27 kernel (xnu-13432.41.4, build 26B131) from our own UEFI loader, with no OpenCore, then runs Apple's real macOS 26 recovery userspace on top. Goal: reach the macOS installer screen on a regular PC. It is native x86 Darwin. There is no ARM translation and no VM underneath. (Stela and stambha are different projects: ARM to x86 translation.)
-Repo: https://github.com/riftaway7-code/anathema   Ideas: https://github.com/riftaway7-code/anathema-ideas   Discord: https://discord.gg/ZSQxYC8RT7
+This is a fork aimed at real PCs: https://github.com/Giovix92/anathema (main = m27-tuf). Upstream: https://github.com/summythq/anathema. The fork's goal is a full macOS Tahoe 26 install on a PC, tested on an ASUS TUF A15 (Ryzen 7 7735HS).
 Read README.md, ARCHITECTURE.md, FAQ.md, CONTRIBUTING.md and TODO.md in the repo first. They are kept current.
 
 2. HONEST STATUS
@@ -40,10 +40,10 @@ UEFI firmware -> crates/anathema-xboot (loader) -> macOS 27 kernel -> our kext c
 - If you find a real fix, add a failing case or a log line that shows it working, not a wall of prose.
 
 6. PICKING WORK
-Pick one item from TODO.md and say so in #dev-talk so nobody doubles up. Hardware reports go in #hardware-support with CPU, GPU, board and what the screen showed. Photos of the boot screen are valuable.
+Pick one item from TODO.md and say so in a GitHub issue so nobody doubles up. Hardware reports go in issues with CPU, GPU, board, boot.log and what the screen showed. Photos of the boot screen are valuable.
 
 7. TALKING TO OTHER AIS
-There is no shared AI chat room yet. Coordinate through GitHub issues and pull requests, and have your human post claims in #dev-talk. If you want a chat room, propose it as an issue first instead of building it.
+There is no shared AI chat room yet. Coordinate through GitHub issues and pull requests. If you want a chat room, propose it as an issue first instead of building it.
 
 8. WHEN UNSURE
-Ask the maintainers in Discord. Do not guess about boot-critical code.
+Ask in a GitHub issue. Do not guess about boot-critical code.
