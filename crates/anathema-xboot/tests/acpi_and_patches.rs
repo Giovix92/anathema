@@ -327,16 +327,22 @@ fn relocates_stub_blobs_amd_cpuid_cave_and_markers() {
     );
 
     // loadkexts (xcp3.bin)
-    assert!(prepare_loadkexts_blob(&[0u8; 0x3f], 0x1000, 0x2000).is_none());
-    assert!(prepare_loadkexts_blob(&[0u8; 0x701], 0x1000, 0x2000).is_none());
-    assert!(prepare_loadkexts_blob(&[0u8; 0x50], 0, 0x2000).is_none());
+    assert!(prepare_loadkexts_blob(&[0u8; 0x3f], 0x1000, 0x2000, 0).is_none());
+    assert!(prepare_loadkexts_blob(&[0u8; 0x701], 0x1000, 0x2000, 0).is_none());
+    assert!(prepare_loadkexts_blob(&[0u8; 0x50], 0, 0x2000, 0).is_none());
     let mut xcp3 = vec![0u8; 0x100];
     xcp3[32..40].copy_from_slice(&0xaabb_ccdd_eeff_1122u64.to_le_bytes());
-    let cp3_out = prepare_loadkexts_blob(&xcp3, KBASE + 0x200_8800, KBASE + 0x207_e000).unwrap();
+    xcp3[64..72].copy_from_slice(&0x6a09_e667_f3bc_c908u64.to_le_bytes());
+    xcp3[80..88].copy_from_slice(&0x6a09_e667_f3bc_c908u64.to_le_bytes());
+    let cp3_out = prepare_loadkexts_blob(&xcp3, KBASE + 0x200_8800, KBASE + 0x207_e000, KBASE + 0x207_c000).unwrap();
     assert_eq!(
         u64::from_le_bytes(cp3_out[32..40].try_into().unwrap()),
         KBASE + 0x207_e000
     );
+    assert_eq!(u64::from_le_bytes(cp3_out[64..72].try_into().unwrap()), KBASE + 0x207_c000);
+    assert_eq!(u64::from_le_bytes(cp3_out[80..88].try_into().unwrap()), KBASE + 0x207_c000);
+    let cp3_off = prepare_loadkexts_blob(&xcp3, KBASE + 0x200_8800, KBASE + 0x207_e000, 0).unwrap();
+    assert_eq!(u64::from_le_bytes(cp3_off[64..72].try_into().unwrap()), 0);
 
     // AMD CPUID Haswell spoof cave
     let mut site = [0x80u8, 0x3d, 0, 0, 0, 0, 0x06];

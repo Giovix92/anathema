@@ -425,6 +425,9 @@ mod uefi_app {
     static mut FB_BASE: u64 = 0;
     static mut FB_STRIDE: u64 = 0;
     static mut SBX_VA: u64 = 0;
+    static mut PLIST_END_VA: u64 = 0;
+    // Blowfish P (18 words) and S (4 x 256 words): what tools/m27/dsmos.py tables writes
+    const DSMOS_TABLE_LEN: usize = 4 * (18 + 4 * 256);
 
     unsafe fn install_kc(blob: &[u8]) {
         let base_va = rd64(blob, 8);
@@ -447,6 +450,7 @@ mod uefi_app {
         // the last 8 KB of the plist reserve are unused and rwx: room for the stand-in sandbox policy's tables.
         // the reserve ends where the two spare pages start, whatever size anathema-kc gave it
         SBX_VA = base_va + blen as u64 - 0x2000 - 0x2000;
+        PLIST_END_VA = base_va + rd64(blob, 24) + rd64(blob, 32);
         let amfi_va = base_va + blen as u64 - 0x1000;
         write_amfi_standin(
             core::slice::from_raw_parts_mut((amfi_va - KBASE) as *mut u8, 0x1000),
@@ -485,8 +489,22 @@ mod uefi_app {
 
     // starts kexts that have no matching personality (tmpfs, the fs compression types) by calling the kernel's own
     // OSKext::loadKextWithIdentifier right before launchd starts. code lives in the spare part of the kext block.
-    unsafe fn install_loadkexts(blob: &[u8]) {
-        let Some(buf) = prepare_loadkexts_blob(blob, CP_STORE_VA, SBX_VA) else {
+    // with xdsmos.bin on the ESP the stub also registers the kernel's DSMOS page hook (see tools/loadkexts.c). the key
+    // schedule goes in the unused reserve just below the sandbox tables, if the prelink plist ends before it.
+    unsafe fn install_loadkexts(blob: &[u8], dsmos: &[u8]) {
+        let mut dsmos_va = 0;
+        if dsmos.len() == DSMOS_TABLE_LEN {
+            let va = SBX_VA - 0x2000;
+            if PLIST_END_VA != 0 && PLIST_END_VA <= va {
+                core::ptr::copy_nonoverlapping(dsmos.as_ptr(), va.wrapping_sub(KBASE) as *mut u8, dsmos.len());
+                dsmos_va = va;
+            } else {
+                com1("anathema-xboot: prelink plist reaches the dsmos table area, page hook not installed\n");
+            }
+        } else if !dsmos.is_empty() {
+            com1("anathema-xboot: xdsmos.bin has the wrong size, page hook not installed\n");
+        }
+        let Some(buf) = prepare_loadkexts_blob(blob, CP_STORE_VA, SBX_VA, dsmos_va) else {
             com1("anathema-xboot: loadkexts stub not installed\n");
             return;
         };
@@ -501,6 +519,9 @@ mod uefi_app {
         core::ptr::copy_nonoverlapping(buf.as_ptr(), dst_va.wrapping_sub(KBASE) as *mut u8, buf.len());
         let _ = patch_jmp_rel32(site, &want, KBASE + LOAD_INIT_PA, dst_va, 6);
         com1("anathema-xboot: loadkexts hook installed\n");
+        if dsmos_va != 0 {
+            com1("anathema-xboot: dsmos key schedule installed\n");
+        }
     }
 
     // early-boot progress markers: tiny kernel hooks paint colored bands on the framebuffer, so a photo shows how far
@@ -977,6 +998,7 @@ mod uefi_app {
         let cp_blob: Vec<u8> = fs.read(cstr16!("\\anathema\\xcp.bin")).unwrap_or_default();
         let cp2_blob: Vec<u8> = fs.read(cstr16!("\\anathema\\xcp2.bin")).unwrap_or_default();
         let cp3_blob: Vec<u8> = fs.read(cstr16!("\\anathema\\xcp3.bin")).unwrap_or_default();
+        let dsmos_blob: Vec<u8> = fs.read(cstr16!("\\anathema\\xdsmos.bin")).unwrap_or_default();
         let mark_blob: Vec<u8> = fs.read(cstr16!("\\anathema\\xmark.bin")).unwrap_or_default();
         let kern = match parse_kernel(&kernel_file) {
             Ok(k) => k,
@@ -1507,7 +1529,7 @@ mod uefi_app {
                 install_commpage_enter(&cp2_blob);
             }
             if !cp3_blob.is_empty() {
-                install_loadkexts(&cp3_blob);
+                install_loadkexts(&cp3_blob, &dsmos_blob);
             }
             if !mark_blob.is_empty() {
                 install_markers(&mark_blob);

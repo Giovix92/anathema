@@ -7,9 +7,13 @@ typedef unsigned long u64;
 #define SYSCTL_REGISTER_OID 0xffffff800080fb10ul
 #define SYSCTL_HANDLE_STRING 0xffffff8000810370ul
 #define SYSCTL_SECURITY_MAC_CHILDREN 0xffffff8001184f78ul
+#define DSMOS_PAGE_TRANSFORM_HOOK 0xffffff8000297fe0ul
+/* the loader writes the va of the Blowfish key schedule here (18 P words, then 4 x 256 S words), or 0 */
+#define DSMOSTAB 0x6a09e667f3bcc908ul
 
 typedef int (*load_t)(const char *, int, int, unsigned short, unsigned short, void *);
 typedef int (*reg_t)(void *, void *, void *);
+typedef unsigned int u32;
 
 static const char k1[] __attribute__((section(".text"))) = "com.apple.filesystems.tmpfs";
 static const char k2[] __attribute__((section(".text"))) = "com.apple.AppleFSCompression.AppleFSCompressionTypeZlib";
@@ -82,6 +86,60 @@ static void register_sandbox(void)
 	((void (*)(void *))SYSCTL_REGISTER_OID)(leaf);
 }
 
+/* "Don't Steal Mac OS X" pages (SG_PROTECTED_VERSION_1: loginwindow, SystemUIServer, mds). On a Mac the DSMOS kext
+   registers this hook with a key from the SMC; without it the page fault fails and the exec is killed. The pages
+   past the first three of the segment are Blowfish-CBC, zero IV per 4 KiB page. The files and their signatures stay
+   untouched: the kernel checks the page hashes on the encrypted bytes, as on a Mac. */
+static const char fmt3[] __attribute__((section(".text"))) = "anx dsmos page hook registered\n";
+
+static u32 be32(const unsigned char *b)
+{
+	return (u32)b[0] << 24 | (u32)b[1] << 16 | (u32)b[2] << 8 | b[3];
+}
+
+static void put32(unsigned char *b, u32 v)
+{
+	b[0] = v >> 24;
+	b[1] = v >> 16;
+	b[2] = v >> 8;
+	b[3] = v;
+}
+
+static int dsmos_page(const void *from, void *to, unsigned long long off, void *ops)
+{
+	(void)off;
+	(void)ops;
+	const u32 *volatile tab = (const u32 *)DSMOSTAB;
+	const u32 *p = tab, *s = tab + 18;
+	const unsigned char *in = from;
+	unsigned char *out = to;
+	u32 pl = 0, pr = 0;
+	for (int o = 0; o < 4096; o += 8) {
+		u32 cl = be32(in + o), cr = be32(in + o + 4), l = cl, r = cr;
+		for (int i = 17; i > 1; i--) {
+			l ^= p[i];
+			r ^= ((s[l >> 24] + s[256 + (l >> 16 & 255)]) ^ s[512 + (l >> 8 & 255)]) + s[768 + (l & 255)];
+			u32 t = l;
+			l = r;
+			r = t;
+		}
+		put32(out + o, (r ^ p[0]) ^ pl);
+		put32(out + o + 4, (l ^ p[1]) ^ pr);
+		pl = cl;
+		pr = cr;
+	}
+	return 0;
+}
+
+static void register_dsmos(void)
+{
+	const u32 *volatile tab = (const u32 *)DSMOSTAB;
+	if (!tab)
+		return;
+	((void (*)(void *))DSMOS_PAGE_TRANSFORM_HOOK)((void *)dsmos_page);
+	((int (*)(const char *, ...))KPRINTF)(fmt3);
+}
+
 static void one(const char *id)
 {
 	int r = ((load_t)LOAD_KEXT)(id, 0, 0, 0, 2, 0);
@@ -91,6 +149,7 @@ static void one(const char *id)
 void anx_loadkexts(void)
 {
 	register_sandbox();
+	register_dsmos();
 	one(k1);
 	one(k2);
 	one(k3);

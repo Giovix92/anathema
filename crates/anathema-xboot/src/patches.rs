@@ -312,6 +312,12 @@ pub const AMFI_STANDIN_PATCHES: &[Patch] = &[
         replace: &[0xeb, 0x21],
         why: "get_lockdown_mode_state: do not sleep until lockdown mode init is done. on x86 that init waits for the IONVRAM resource, there is no nvram driver here, so every caller (getifaddrs in mDNSResponder, so all name lookups) slept forever. the state stays 0 (off). 26B131 address of upstream 72ff462",
     },
+    Patch {
+        va: 0xffffff800088424f,
+        expect: &[0x75, 0x39],
+        replace: &[0x90, 0x90],
+        why: "unprotect_dsmos_segment: map DSMOS-protected segments (loginwindow, SystemUIServer, mds) without the platform binary flag on the code signature. amfi sets that flag from the trust cache and there is neither here, so those execs failed with LOAD_FAILURE before a page was decrypted. a signature is still required",
+    },
 ];
 
 // always applied: StartIOKitMatching() ends with getRegistryRoot()->adjustBusy(1), a busy count the kernel
@@ -774,20 +780,22 @@ pub fn prepare_commpage_enter_blob(blob: &[u8], cp_store_va: u64) -> Option<Blob
     Some(code)
 }
 
-/// Relocates the `xcp3.bin` placeholder with `sbx_va`.
-pub fn prepare_loadkexts_blob(blob: &[u8], cp_store_va: u64, sbx_va: u64) -> Option<Blob> {
+/// Relocates the `xcp3.bin` placeholders: the sandbox tables at `sbx_va`, and the DSMOS key schedule at `dsmos_va`
+/// (0 when the ESP has no `xdsmos.bin`, so the stub registers no page hook).
+pub fn prepare_loadkexts_blob(blob: &[u8], cp_store_va: u64, sbx_va: u64, dsmos_va: u64) -> Option<Blob> {
     if cp_store_va == 0 || blob.len() < 0x40 || blob.len() > 0x700 {
         return None;
     }
     let mut buf = Blob::copy_of(blob)?;
-    let ph = 0xaabb_ccdd_eeff_1122u64.to_le_bytes();
+    let marks = [(0xaabb_ccdd_eeff_1122u64, sbx_va), (0x6a09_e667_f3bc_c908u64, dsmos_va)];
     let mut i = 0;
     while i + 8 <= buf.len() {
-        if buf[i..i + 8] == ph {
-            buf[i..i + 8].copy_from_slice(&sbx_va.to_le_bytes());
-            i += 8;
-        } else {
-            i += 1;
+        match marks.iter().find(|(ph, _)| buf[i..i + 8] == ph.to_le_bytes()) {
+            Some(&(_, va)) => {
+                buf[i..i + 8].copy_from_slice(&va.to_le_bytes());
+                i += 8;
+            }
+            None => i += 1,
         }
     }
     Some(buf)
