@@ -24,6 +24,8 @@ pub struct Container {
     fs_oids: Vec<u64>,
     cache: RefCell<HashMap<u64, Rc<Vec<u8>>>>,
     base: u64,
+    forks: HashMap<u64, (u64, u64)>,
+    fork_src: Option<Box<dyn ReadAt>>,
 }
 
 #[derive(Debug, Clone)]
@@ -61,6 +63,8 @@ pub struct Inode {
     pub mode: u16,
     pub bsd_flags: u32,
     pub nlink: i32,
+    pub uid: u32,
+    pub gid: u32,
     pub mtime: u64,
     pub size: u64,
     pub uncompressed: u64,
@@ -200,7 +204,14 @@ impl Container {
         let omap_root = le64(&omap, 48);
         let max_fs = le32(&sb, 180) as usize;
         let fs_oids = (0..max_fs.min(100)).map(|i| le64(&sb, 184 + i * 8)).filter(|&o| o != 0).collect();
-        Ok(Self { src, bs, xid, omap_root, fs_oids, cache: RefCell::new(HashMap::new()), base })
+        Ok(Self { src, bs, xid, omap_root, fs_oids, cache: RefCell::new(HashMap::new()), base, forks: HashMap::new(), fork_src: None })
+    }
+
+    /// Serves compressed files whose resource fork starts at a byte offset in `forks` from
+    /// `(offset, size)` in `src`, uncompressed (see [`crate::ridiff`]).
+    pub fn set_forks(&mut self, forks: HashMap<u64, (u64, u64)>, src: Box<dyn ReadAt>) {
+        self.forks = forks;
+        self.fork_src = Some(src);
     }
 
     fn block(&self, addr: u64) -> Result<Rc<Vec<u8>>> {
@@ -442,6 +453,8 @@ impl<'a> Volume<'a> {
                 mtime: le64(v, 24),
                 bsd_flags: le32(v, 68),
                 nlink: le32(v, 56) as i32,
+                uid: le32(v, 72),
+                gid: le32(v, 76),
                 mode: le16(v, 80),
                 uncompressed: le64(v, 84),
                 size,
@@ -469,7 +482,18 @@ impl<'a> Volume<'a> {
         Ok(out)
     }
 
-    pub fn xattr(&self, id: u64, name: &str) -> Result<Option<Vec<u8>>> {
+    /// Names of the inode's extended attributes, including the ones APFS uses internally.
+    pub fn xattr_names(&self, id: u64) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        self.scan(id, T_XATTR, &mut |k, _| {
+            let nlen = le16(k, 8) as usize;
+            out.push(utf8(&k[10..(10 + nlen).min(k.len())]));
+            Ok(true)
+        })?;
+        Ok(out)
+    }
+
+    fn xattr_record(&self, id: u64, name: &str) -> Result<Option<(u16, Vec<u8>)>> {
         let mut found: Option<(u16, Vec<u8>)> = None;
         self.scan(id, T_XATTR, &mut |k, v| {
             let nlen = le16(k, 8) as usize;
@@ -479,7 +503,11 @@ impl<'a> Volume<'a> {
             }
             Ok(true)
         })?;
-        let Some((flags, v)) = found else { return Ok(None) };
+        Ok(found)
+    }
+
+    pub fn xattr(&self, id: u64, name: &str) -> Result<Option<Vec<u8>>> {
+        let Some((flags, v)) = self.xattr_record(id, name)? else { return Ok(None) };
         let len = le16(&v, 2) as usize;
         if flags & 2 != 0 {
             return Ok(Some(v[4..4 + len].to_vec()));
@@ -561,8 +589,35 @@ impl<'a> Volume<'a> {
         Ok(pos)
     }
 
+    fn write_fork(&self, ino: &Inode, out: &mut dyn Write, progress: &mut dyn FnMut(u64)) -> Result<Option<u64>> {
+        let Some(src) = self.c.fork_src.as_ref() else { return Ok(None) };
+        let Some((flags, v)) = self.xattr_record(ino.id, "com.apple.ResourceFork")? else { return Ok(None) };
+        if flags & 1 == 0 {
+            return Ok(None);
+        }
+        let ex = self.extents(le64(&v, 4))?;
+        let Some(&(0, _, phys)) = ex.first() else { return Ok(None) };
+        let Some(&(off, size)) = self.c.forks.get(&(self.c.base + phys * self.c.bs as u64)) else { return Ok(None) };
+        let h = self.xattr(ino.id, "com.apple.decmpfs")?.context("compressed file without decmpfs header")?;
+        ensure!(h.len() >= 16 && &h[..4] == b"fpmc", "bad decmpfs header");
+        ensure!(le64(&h, 8) == size, "inode {}: decmpfs size {} but the patch fork is {size}", ino.id, le64(&h, 8));
+        let mut buf = vec![0u8; 8 << 20];
+        let mut done = 0u64;
+        while done < size {
+            let n = (size - done).min(buf.len() as u64) as usize;
+            src.read_exact_at(off + done, &mut buf[..n])?;
+            out.write_all(&buf[..n])?;
+            done += n as u64;
+            progress(done);
+        }
+        Ok(Some(size))
+    }
+
     pub fn write_file(&self, ino: &Inode, out: &mut dyn Write, progress: &mut dyn FnMut(u64)) -> Result<u64> {
         if ino.compressed() {
+            if let Some(n) = self.write_fork(ino, out, progress)? {
+                return Ok(n);
+            }
             if let Some(data) = self.decompress(ino)? {
                 out.write_all(&data)?;
                 return Ok(data.len() as u64);
@@ -598,6 +653,10 @@ impl<'a> Volume<'a> {
                 } else {
                     zlib(inline, usize_)?
                 }
+            }
+            9 => {
+                ensure!(inline.len() == usize_ + 1 && inline[0] == 0xcc, "inline data is {} bytes, marker {:#x}", inline.len(), inline.first().copied().unwrap_or(0));
+                inline[1..].to_vec()
             }
             13 => codec::block(inline, usize_)?,
             7 | 11 => {

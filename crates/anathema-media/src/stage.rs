@@ -137,7 +137,8 @@ pub fn zip_member(src: &Path, member: &str, out: &Path, bx: bool, progress: &mut
 
 /// Writes a byte stream as `<prefix>.000`, `.001`, ... of at most `piece` bytes each and keeps
 /// their md5s.
-struct Pieces {
+/// Writes `<prefix>.NNN` files of at most `piece` bytes each.
+pub struct Pieces {
     dir: PathBuf,
     prefix: String,
     piece: u64,
@@ -146,6 +147,20 @@ struct Pieces {
 }
 
 impl Pieces {
+    pub fn new(dir: &Path, prefix: &str, piece: u64) -> Self {
+        Pieces { dir: dir.to_path_buf(), prefix: prefix.into(), piece, cur: None, done: Vec::new() }
+    }
+    /// Closes the last piece and writes `md5` ("hex name" per piece, the `md5 -r` format).
+    /// Returns (name, size, md5) per piece.
+    pub fn finish(mut self, md5: &Path) -> io::Result<Vec<(String, u64, String)>> {
+        self.close()?;
+        let mut md = BufWriter::new(fs::File::create(md5)?);
+        for (name, _, hex) in &self.done {
+            writeln!(md, "{hex} {name}")?;
+        }
+        md.flush()?;
+        Ok(self.done)
+    }
     fn name(&self, i: usize) -> String {
         format!("{}.{:03}", self.prefix, i)
     }
@@ -267,7 +282,7 @@ pub fn payload_stage(src: &Path, out: &Path, piece: u64, progress: &mut dyn FnMu
 
 /// The part of `payload_stage` after the payload is decoded: `r` is an Apple Archive stream.
 pub fn stage_archive<R: Read>(r: R, out: &Path, piece: u64, tick: &mut dyn FnMut()) -> Result<StageReport> {
-    let pieces = Pieces { dir: out.to_path_buf(), prefix: "payload.aa".into(), piece, cur: None, done: Vec::new() };
+    let pieces = Pieces::new(out, "payload.aa", piece);
     let mut tee = Tee { r, w: pieces };
     let mut index = BufWriter::new(fs::File::create(out.join("index.tsv"))?);
     let mut report = StageReport::default();
@@ -300,14 +315,8 @@ pub fn stage_archive<R: Read>(r: R, out: &Path, piece: u64, tick: &mut dyn FnMut
     if !rest.is_empty() {
         bail!("{} bytes follow the end of the archive", rest.len());
     }
-    let Tee { w: mut pieces, .. } = tee;
-    pieces.close()?;
-    let mut md = BufWriter::new(fs::File::create(out.join("md5.txt"))?);
-    for (name, n, hex) in &pieces.done {
-        writeln!(md, "{hex} {name}")?;
-        report.archive_bytes += n;
-    }
-    md.flush()?;
-    report.pieces = pieces.done;
+    let Tee { w: pieces, .. } = tee;
+    report.pieces = pieces.finish(&out.join("md5.txt"))?;
+    report.archive_bytes = report.pieces.iter().map(|p| p.1).sum();
     Ok(report)
 }

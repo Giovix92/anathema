@@ -15,3 +15,5 @@ pub mod readat;
 pub mod zip;
 pub mod tahoe;
 pub mod stage;
+pub mod ridiff;
+pub mod fsaa;

@@ -1,4 +1,4 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 
 pub struct Tlv<'a> {
     pub tag: u8,
@@ -93,10 +93,34 @@ pub fn decompress(data: &[u8], expected: Option<u64>) -> Result<Vec<u8>> {
         lzfse_rust::decode_bytes(data, &mut out).map_err(|e| anyhow::anyhow!("lzfse: {e:?}"))?;
         return Ok(out);
     }
+    if data.len() >= 12 && &data[..4] == b"pbze" {
+        return pbze(data);
+    }
     if data.len() >= 8 && &data[..8] == b"complzss" {
         return lzss(data);
     }
     Ok(data.to_vec())
+}
+
+/// pbzx framing with LZFSE chunks: "pbze", u64 BE chunk size, then (u64 BE raw size, u64 BE
+/// stored size, bytes) per chunk; a chunk stored at its raw size is not compressed.
+fn pbze(data: &[u8]) -> Result<Vec<u8>> {
+    let be = |o: usize| -> Result<u64> { Ok(u64::from_be_bytes(data.get(o..o + 8).context("truncated pbze")?.try_into()?)) };
+    let mut out = Vec::new();
+    let mut p = 12;
+    while p < data.len() {
+        let (raw, stored) = (be(p)? as usize, be(p + 8)? as usize);
+        let chunk = data.get(p + 16..p + 16 + stored).context("truncated pbze chunk")?;
+        p += 16 + stored;
+        if stored == raw {
+            out.extend_from_slice(chunk);
+        } else {
+            let start = out.len();
+            lzfse_rust::decode_bytes(chunk, &mut out).map_err(|e| anyhow::anyhow!("pbze lzfse: {e:?}"))?;
+            ensure!(out.len() - start == raw, "pbze chunk decoded to {} bytes, expected {raw}", out.len() - start);
+        }
+    }
+    Ok(out)
 }
 
 fn lzss(data: &[u8]) -> Result<Vec<u8>> {

@@ -1,5 +1,5 @@
 use anathema_media::readat::{FileAt, ReadAt};
-use anathema_media::{aea, apfs, dsc, download, feed, hash, http, im4p, manifest, stage, tahoe, zip};
+use anathema_media::{aea, apfs, dsc, download, feed, fsaa, hash, http, im4p, manifest, ridiff, stage, tahoe, zip};
 use anyhow::{bail, Context, Result};
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -85,6 +85,17 @@ fn identity<'a>(m: &'a manifest::Manifest, a: &Args) -> Result<&'a manifest::Ide
             .to_string(),
     };
     m.select(&class, a.opt("variant"))
+}
+
+fn open_container(img: &str) -> Result<apfs::Container> {
+    let p = Path::new(img);
+    if ridiff::is_decoded(p) {
+        let d = ridiff::open(p)?;
+        let mut c = apfs::Container::open(Box::new(d.image))?;
+        c.set_forks(d.forks, Box::new(d.patch));
+        return Ok(c);
+    }
+    apfs::Container::open(Box::new(FileAt::open(p).with_context(|| format!("opening {img}"))?))
 }
 
 fn pick_volume<'a>(c: &'a apfs::Container, a: &Args) -> Result<apfs::Volume<'a>> {
@@ -202,6 +213,13 @@ fn run(args: Vec<String>) -> Result<()> {
                 println!("  {:<28} {}", c.name, c.path);
             }
         }
+        "im4p-file" => {
+            let usage = "usage: im4p-file <file> <out>";
+            let (inp, outp) = (a.pos.first().context(usage)?, a.pos.get(1).context(usage)?);
+            let (im, data) = im4p::decode(&std::fs::read(inp)?)?;
+            std::fs::write(outp, &data)?;
+            println!("type {} payload {} bytes -> {} bytes -> {outp}", im.kind, im.payload.len(), data.len());
+        }
         "im4p" => {
             let (member, out) = (a.pos.get(1).context("usage: im4p <ipsw> <member> [out]")?, a.pos.get(2));
             let src = open_source(&a.pos[0])?;
@@ -262,7 +280,7 @@ fn run(args: Vec<String>) -> Result<()> {
         }
         "volumes" => {
             let img = a.pos.first().context("usage: volumes <image>")?;
-            let c = apfs::Container::open(Box::new(FileAt::open(Path::new(img))?))?;
+            let c = open_container(img)?;
             println!("block size {} xid {} volumes {}", c.bs, c.xid, c.volume_count());
             for v in c.volumes()? {
                 println!("[{}] {:?} role {:#x} incompat {:#x} sealed {} snapshots {}", v.index, v.name, v.role, v.incompat, v.sealed, v.snapshots.len());
@@ -273,7 +291,7 @@ fn run(args: Vec<String>) -> Result<()> {
         }
         "fsls" => {
             let img = a.pos.first().context("usage: fsls <image> [path]")?;
-            let c = apfs::Container::open(Box::new(FileAt::open(Path::new(img))?))?;
+            let c = open_container(img)?;
             let v = pick_volume(&c, &a)?;
             let path = a.pos.get(1).map(String::as_str).unwrap_or("/");
             let ino = v.lookup(path, true)?;
@@ -290,7 +308,7 @@ fn run(args: Vec<String>) -> Result<()> {
         }
         "fsmanifest" => {
             let img = a.pos.first().context("usage: fsmanifest <image> [--volume N] [--snapshot live|XID]")?;
-            let c = apfs::Container::open(Box::new(FileAt::open(Path::new(img))?))?;
+            let c = open_container(img)?;
             let v = pick_volume(&c, &a)?;
             let out = std::io::stdout();
             let mut out = BufWriter::new(out.lock());
@@ -331,7 +349,7 @@ fn run(args: Vec<String>) -> Result<()> {
             let img = a.pos.first().context("usage: extract <image> <path> --out <file>")?;
             let path = a.pos.get(1).context("usage: extract <image> <path> --out <file>")?;
             let outp = a.opt("out").context("--out <file> is required")?;
-            let c = apfs::Container::open(Box::new(FileAt::open(Path::new(img))?))?;
+            let c = open_container(img)?;
             let v = pick_volume(&c, &a)?;
             let ino = v.lookup(path, true)?;
             if !ino.is_file() {
@@ -476,6 +494,51 @@ fn run(args: Vec<String>) -> Result<()> {
             eprintln!();
             println!("{n} bytes -> {outp}");
         }
+        "ridiff-decode" => {
+            let usage = "usage: ridiff-decode <cryptex RIDIFF10 file> <outdir>";
+            let raw = a.pos.first().context(usage)?;
+            let dir = a.pos.get(1).context(usage)?;
+            let n = ridiff::decode(Path::new(raw), Path::new(dir), &mut { let mut p = progress("decoding"); move |n, _| p(n) })?;
+            eprintln!();
+            println!("{n} bytes of patch data -> {dir}; use {dir} as the <image> of volumes/fsls/fsmanifest/extract/fs-aa");
+        }
+        "fs-aa" => {
+            let usage = "usage: fs-aa <image> (--out FILE.aa | --pieces DIR --name NAME [--piece-mb 4000]) [--root /] [--prefix PATH] [--volume N] [--snapshot live|XID]";
+            let img = a.pos.first().context(usage)?;
+            let c = open_container(img)?;
+            let v = pick_volume(&c, &a)?;
+            let mut last = std::time::Instant::now();
+            let mut tick = |r: &fsaa::Report| {
+                if last.elapsed().as_millis() > 500 {
+                    eprint!("\r{} files {} MB", r.files, r.bytes >> 20);
+                    last = std::time::Instant::now();
+                }
+            };
+            let (root, prefix) = (a.opt("root").unwrap_or("/"), a.opt("prefix").unwrap_or(""));
+            if let Some(dir) = a.opt("pieces") {
+                let name = a.opt("name").context(usage)?;
+                let piece: u64 = a.opt("piece-mb").unwrap_or("4000").parse()?;
+                if piece == 0 || piece * 1_000_000 >= 1 << 32 {
+                    bail!("--piece-mb must be 1..4294 so pieces fit on FAT32");
+                }
+                std::fs::create_dir_all(dir)?;
+                let mut w = stage::Pieces::new(Path::new(dir), &format!("{name}.aa"), piece * 1_000_000);
+                let r = fsaa::write(&v, root, prefix, &mut w, &mut tick)?;
+                let done = w.finish(&Path::new(dir).join(format!("{name}.md5")))?;
+                eprintln!();
+                println!("{r:?}");
+                for (n, size, md5) in done {
+                    println!("{md5} {n} {size}");
+                }
+            } else {
+                let outp = a.opt("out").context(usage)?;
+                let mut out = BufWriter::with_capacity(8 << 20, File::create(outp)?);
+                let r = fsaa::write(&v, root, prefix, &mut out, &mut tick)?;
+                out.flush()?;
+                eprintln!();
+                println!("{r:?} -> {outp}");
+            }
+        }
         "zip-ls" => {
             let src = a.opt("dmg").context("usage: zip-ls --dmg <SharedSupport.dmg|InstallAssistant.pkg|Install macOS.app>")?;
             let l = stage::zip_ls(Path::new(src))?;
@@ -555,7 +618,7 @@ fn run(args: Vec<String>) -> Result<()> {
         }
         _ => {
             eprintln!(
-                "usage: anathema-media <command>\n  list [--product P]\n  products\n  resolve [--product P] [--build B]\n  download [--product P] [--build B] [--out DIR]\n  kdk fetch <25G342|26C5056a> [--out DIR]\n  kdk extract <dmg> <outdir>\n  ls [ipsw|url]\n  manifest [ipsw|url] [--product P] [--class C] [--variant V]\n  im4p <ipsw|url> <member> [out]\n  aea-info <ipsw|url> <member>\n  decrypt <ipsw|url> <member> --out FILE\n  extract-member <ipsw|url> <member> --out FILE\n  zip-ls --dmg <dmg|pkg|app>\n  zip-member --dmg <dmg|pkg|app> --member NAME --out FILE [--bx 1]\n  payload-stage --dmg <dmg|pkg|app> --out DIR [--piece-mb 4000]\n  tahoe-extract --dmg <dmg|pkg|app> --manifest-dir DIR --out DIR [--build 25G342|any]\n  basesystem-extract --dmg <dmg|pkg|app> --out FILE [--build 25G342|any]\n  volumes <image>\n  fsls <image> [path]\n  fsmanifest <image>\n  extract <image> <path> --out FILE"
+                "usage: anathema-media <command>\n  list [--product P]\n  products\n  resolve [--product P] [--build B]\n  download [--product P] [--build B] [--out DIR]\n  kdk fetch <25G342|26C5056a> [--out DIR]\n  kdk extract <dmg> <outdir>\n  ls [ipsw|url]\n  manifest [ipsw|url] [--product P] [--class C] [--variant V]\n  im4p <ipsw|url> <member> [out]\n  im4p-file <file> <out>\n  aea-info <ipsw|url> <member>\n  decrypt <ipsw|url> <member> --out FILE\n  extract-member <ipsw|url> <member> --out FILE\n  zip-ls --dmg <dmg|pkg|app>\n  zip-member --dmg <dmg|pkg|app> --member NAME --out FILE [--bx 1]\n  payload-stage --dmg <dmg|pkg|app> --out DIR [--piece-mb 4000]\n  tahoe-extract --dmg <dmg|pkg|app> --manifest-dir DIR --out DIR [--build 25G342|any]\n  basesystem-extract --dmg <dmg|pkg|app> --out FILE [--build 25G342|any]\n  volumes <image>\n  fsls <image> [path]\n  fsmanifest <image>\n  extract <image> <path> --out FILE\n  ridiff-decode <RIDIFF10 file> <outdir>\n  fs-aa <image> (--out FILE.aa | --pieces DIR --name NAME [--piece-mb 4000]) [--root /] [--prefix PATH]\n  (an <image> can be a ridiff-decode outdir)"
             );
         }
     }
