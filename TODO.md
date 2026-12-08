@@ -12,6 +12,10 @@ Open work, roughly in order. Pick one and say so in a GitHub issue.
 - [ ] **USB keyboard and mouse** (HID) in the recovery environment. In QEMU, recovery is waiting on this at its setup screen.
 - [ ] **Installer app** launching on top of the above.
 
+## Full install (no installer app)
+- [ ] **First boot of a full Tahoe 26.7.3 (25G342) install on the TUF.** `tools/m27/tahoe-stage.ps1` stages the system payload and both cryptexes (`anathema-media payload-stage`, `ridiff-decode`, `fs-aa`) on a FAT32 partition; `tools/m27/tahoe-install.sh` lays them down from Recovery. Not booted yet.
+- [ ] **What that install weakens.** One unsealed APFS volume (no System/Data split, no signed system volume, cryptexes are plain directories under `System/Volumes/Preboot/Cryptexes`). Setup Assistant is skipped and user `anathema` (password `anathema`) logs in automatically, so anyone at the keyboard is an admin. Same AMFI/sandbox stand-ins as Recovery.
+
 ## Platform
 - [ ] **AMD multi-core.** Update 2026-12-01: in QEMU (WHPX, EPYC-Rome, `-smp 4`) dropping `cpus=1` already works with the current patches: cpus 1 to 3 start and the boot reaches the Language Chooser. Each core shows up as its own package; real topology and the Ryzen are still open. Before: In QEMU the kernel divides by zero while sizing the CPU topology on the EPYC model. The AMD patches avoid it by reporting one core and one thread (`cpus=1`, MSR 0x35 and two topology patches), so real Ryzen runs on one core too. See `docs/notes/amd-patches-review-ee87577.md`.
 - [ ] **Real hardware.** First tests on an AMD Ryzen PC: the kernel and launchd boot, WindowServer doesn't (see above). More boards, NVMe and USB wanted, with notes in `hardware-support`.
