@@ -33,7 +33,7 @@ Anathema starts Apple's real Intel macOS kernel from its own UEFI loader, with n
 
 ² `mDNSResponder` and `timed` hung from boot. The kernel's lockdown-mode setup waits for an NVRAM driver that a PC doesn't have, so every `getifaddrs` slept forever. The loader now skips that wait (the same fix as upstream's for 27.3, ported to the 26B131 kernel).
 
-³ Apple's installer app refuses to run ("cannot be installed on this computer"; its `IA.bundle` plugin fails to load). The way around it: `anathema-media payload-stage` (branch `tuf-tahoe`) turns the installer's system payload into pieces that Recovery can read from FAT32, and Recovery writes them to an APFS volume with Apple's own `aa`.
+³ Apple's installer app refuses to run ("cannot be installed on this computer"; its `IA.bundle` plugin fails to load). The way around it: `anathema-media payload-stage` (on the `dev` branch) turns the installer's system payload into pieces that Recovery can read from FAT32, and Recovery writes them to an APFS volume with Apple's own `aa`.
 
 ### Next
 
@@ -60,7 +60,9 @@ In the loader (`crates/anathema-xboot`) unless noted:
   * `write-tuf-stick.ps1` writes the stick image.
   * `tuf-esp.ps1` swaps the loader, kext collection, boot args and identity, and copies the logs back.
   * `dump.sh` and `stuck.sh` collect diagnostics from the Recovery Terminal.
-* **Tahoe without the installer app** (`anathema-media`, branch `tuf-tahoe`): `zip-ls`, `zip-member` and `payload-stage` work on the user's own `InstallAssistant.pkg`.
+* **Tahoe without the installer app** (`anathema-media`, on the `dev` branch): `zip-ls`, `zip-member` and `payload-stage` work on the user's own `InstallAssistant.pkg`.
+
+Two branches: `main` is what the test stick is built from, `dev` is work in progress and is merged into `main` once it has booted.
 
 The notes, run by run: [tools/m27/tuf-recovery.md](tools/m27/tuf-recovery.md).
 
