@@ -4,7 +4,7 @@ Paste this whole file to your AI assistant before it touches the repo. It is sho
 
 1. WHAT ANATHEMA IS
 Anathema starts Apple's real Intel macOS 27 kernel (xnu-13432.41.4, build 26B131) from our own UEFI loader, with no OpenCore, then runs Apple's real macOS 26 recovery userspace on top. Goal: reach the macOS installer screen on a regular PC. It is native x86 Darwin. There is no ARM translation and no VM underneath. (Stela and stambha are different projects: ARM to x86 translation.)
-This is a fork aimed at real PCs: https://github.com/Giovix92/anathema (main = m27-tuf). Upstream: https://github.com/summythq/anathema. The fork's goal is a full macOS Tahoe 26 install on a PC, tested on an ASUS TUF A15 (Ryzen 7 7735HS).
+This is a fork aimed at real PCs: https://github.com/Giovix92/anathema (branches: main = what the test stick is built from, dev = work in progress). Upstream: https://github.com/summythq/anathema. The fork's goal is a full macOS Tahoe 26 install on a PC, tested on an ASUS TUF A15 (Ryzen 7 7735HS).
 Read README.md, ARCHITECTURE.md, FAQ.md, CONTRIBUTING.md and TODO.md in the repo first. They are kept current.
 
 2. HONEST STATUS
