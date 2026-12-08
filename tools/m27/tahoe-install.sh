@@ -12,8 +12,8 @@
 # APFS volume "Tahoe" and lays down:
 #   payload.aa.*   the system payload of the update zip (anathema-media payload-stage)
 #   links.txt      its hard links ("=path" then "+path" lines that link to it)
-#   os.aa.*        the x86_64 OS cryptex (dyld shared caches, some frameworks) under System/Volumes/Preboot/Cryptexes/OS,
-#   app.aa.*       the Safari cryptex under .../Cryptexes/App, where /System/Cryptexes/{OS,App} point
+#   os.aa.*        the x86_64 OS cryptex (dyld shared caches, some frameworks), moved to System/Cryptexes/OS,
+#   app.aa.*       the Safari cryptex, moved to System/Cryptexes/App (no Preboot volume on this install)
 #                  (anathema-media ridiff-decode + fs-aa)
 # then the Data template on the same volume, one admin user, and the stick's boot-uuid.
 #
@@ -143,7 +143,14 @@ say "$n hard links, $bad failed"
 # --- 6. cryptexes, and the dyld caches where dyld also looks for them
 extract "os.aa.*" "6 GB"
 extract "app.aa.*" "44 MB"
-C="$V/System/Volumes/Preboot/Cryptexes/OS"
+# /System/Cryptexes/{OS,App} become real directories. /System/Volumes/Preboot must not exist on this single volume:
+# CarbonCore registers it as a second volume, sees the root's device id again and aborts (init_featureflags panics boot)
+for x in OS App; do
+	/bin/rm -f "$V/System/Cryptexes/$x"
+	/bin/mv "$V/System/Volumes/Preboot/Cryptexes/$x" "$V/System/Cryptexes/$x" || die "could not move the $x cryptex"
+done
+/bin/rmdir "$V/System/Volumes/Preboot/Cryptexes" "$V/System/Volumes/Preboot" || die "System/Volumes/Preboot is not empty"
+C="$V/System/Cryptexes/OS"
 for d in System/Library/dyld System/DriverKit/System/Library/dyld; do
 	/bin/mkdir -p "$V/$d"
 	for f in "$C/$d"/*; do
@@ -181,7 +188,7 @@ for f in sbin/launchd usr/lib/dyld usr/libexec/xpcproxy System/Library/dyld/dyld
 	System/Library/CoreServices/SystemVersion.plist \
 	System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer \
 	System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow \
-	System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/MacOS/Safari \
+	System/Cryptexes/App/System/Applications/Safari.app/Contents/MacOS/Safari \
 	Applications/Safari.app/Contents/MacOS/Safari private/etc/passwd \
 	private/var/db/dslocal/nodes/Default/users/anathema.plist; do
 	if [ -e "$V/$f" ]; then say "  ok      $f"; else say "  MISSING $f"; miss=$((miss + 1)); fi
