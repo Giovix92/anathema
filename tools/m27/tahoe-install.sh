@@ -1,8 +1,12 @@
 #!/bin/sh
 # Installs macOS Tahoe 26.7.3 (25G342) without Apple's installer app.
 #
-# Run it from the Recovery Terminal (Recovery mounts the TAHOESTG partition by itself):
+# Run it from the Recovery Terminal:
 #     sh /Volumes/TAHOESTG/tahoe-install.sh
+# If /Volumes/TAHOESTG is not there, find TAHOESTG (FAT32) in "diskutil list" and mount it by hand, e.g. for disk2s4:
+#     mkdir /Volumes/TAHOESTG
+#     mount_msdos /dev/disk2s4 /Volumes/TAHOESTG
+# Do not use "diskutil mount" for it: in QEMU that made opendirectoryd fail and Recovery panic.
 #
 # It erases the partition just before TAHOESTG on the same disk (the placeholder tahoe-stage.ps1 made) as the
 # APFS volume "Tahoe" and lays down:
@@ -63,8 +67,9 @@ done
 say "checking md5 of the staged pieces (about 25 GB, a few minutes)"
 /bin/cat md5.txt os.md5 app.md5 | /usr/bin/sort > /tmp/want.md5
 /sbin/md5 -r payload.aa.* os.aa.* app.aa.* | /usr/bin/sort > /tmp/have.md5
-if ! /usr/bin/cmp -s /tmp/want.md5 /tmp/have.md5; then
-	/usr/bin/diff /tmp/want.md5 /tmp/have.md5 >> "$LOG"
+# Recovery has no cmp or diff
+if [ "$(/bin/cat /tmp/want.md5)" != "$(/bin/cat /tmp/have.md5)" ]; then
+	{ echo "expected:"; /bin/cat /tmp/want.md5; echo "found:"; /bin/cat /tmp/have.md5; } >> "$LOG"
 	die "the staged pieces do not match their md5 lists (copy them again from Windows)"
 fi
 say "md5 ok"
@@ -176,7 +181,8 @@ for f in sbin/launchd usr/lib/dyld usr/libexec/xpcproxy System/Library/dyld/dyld
 	System/Library/CoreServices/SystemVersion.plist \
 	System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer \
 	System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow \
-	System/Applications/Safari.app/Contents/MacOS/Safari private/etc/passwd \
+	System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/MacOS/Safari \
+	Applications/Safari.app/Contents/MacOS/Safari private/etc/passwd \
 	private/var/db/dslocal/nodes/Default/users/anathema.plist; do
 	if [ -e "$V/$f" ]; then say "  ok      $f"; else say "  MISSING $f"; miss=$((miss + 1)); fi
 done
