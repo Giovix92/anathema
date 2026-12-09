@@ -59,6 +59,11 @@ $body = {
         $size = $mac.Size
         Remove-Partition -DiskNumber $disk.Number -PartitionNumber $mac.PartitionNumber -Confirm:$false
         $place = New-Partition -DiskNumber $disk.Number -Size ($size - $StageGB * 1GB)
+        # the new partition starts where MACOS did and keeps its exFAT boot sectors, so macOS still calls it exFAT
+        # and tahoe-install.sh refuses to erase it: zero its first MB (main and backup boot regions)
+        $fs = [IO.File]::Open("\\.\PhysicalDrive$($disk.Number)", 'Open', 'ReadWrite', 'ReadWrite')
+        try { $fs.Position = $place.Offset; $fs.Write((New-Object byte[] 1MB), 0, 1MB); $fs.Flush() } finally { $fs.Close() }
+        'cleared the old exFAT boot sectors of the placeholder'
         "placeholder for macOS: partition $($place.PartitionNumber), $([math]::Round($place.Size/1GB,2)) GB, no file system (tahoe-install.sh erases it as APFS)"
         $new = New-Partition -DiskNumber $disk.Number -UseMaximumSize -AssignDriveLetter
         Format-Volume -Partition $new -FileSystem FAT32 -NewFileSystemLabel 'TAHOESTG' -Confirm:$false | Out-Null
