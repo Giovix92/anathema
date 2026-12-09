@@ -8,11 +8,11 @@ Anathema starts Apple's real Intel macOS kernel from its own UEFI loader, with n
 * **Test machine: ASUS TUF Gaming A15 FA507NU** (AMD Ryzen 7 7735HS, 8 cores / 16 threads), booted from a USB stick.
 
 > [!WARNING]
-> **Not usable yet.** It reaches Apple's recovery environment on real hardware, not a desktop. Most of the code was written with an AI (Claude Code) under human direction. It has bugs and has not been audited. Read it as a research log.
+> **Not usable yet.** On the TUF it reaches Apple's recovery environment, not a desktop. A full Tahoe install boots to a working desktop in QEMU only, with macOS security checks switched off (see below). Most of the code was written with an AI (Claude Code) under human direction. It has bugs and has not been audited. Read it as a research log.
 
 ## Where it stands
 
-<sub>Updated 2026-12-08. Kernel: macOS 27.2.1 (`xnu-13432.41.4`, 26B131). Userspace: Apple's x86_64 Tahoe recovery (BaseSystem 25G83).</sub>
+<sub>Updated 2026-12-09. Kernel: macOS 27.2.1 (`xnu-13432.41.4`, 26B131). Userspace: Apple's x86_64 Tahoe 26.7.3 (25G342), and its recovery (BaseSystem 25G83).</sub>
 
 | On the TUF A15 | |
 | --- | :---: |
@@ -23,7 +23,7 @@ Anathema starts Apple's real Intel macOS kernel from its own UEFI loader, with n
 | Ethernet (Realtek RTL8168): DHCP, ping, HTTPS by IP address | ✅¹ |
 | DNS, so Safari | 🧪² |
 | Installing Tahoe to a disk | 🚧³ |
-| Booting an installed Tahoe | ❌ |
+| Booting an installed Tahoe | 🧪⁴ |
 | GPU acceleration (Radeon 680M, RTX 4050) | ❌ |
 | Wi-Fi (MediaTek MT7921) | ➖ |
 
@@ -35,11 +35,42 @@ Anathema starts Apple's real Intel macOS kernel from its own UEFI loader, with n
 
 ³ Apple's installer app refuses to run ("cannot be installed on this computer"; its `IA.bundle` plugin fails to load). The way around it: `anathema-media payload-stage` (on the `dev` branch) turns the installer's system payload into pieces that Recovery can read from FAT32, and Recovery writes them to an APFS volume with Apple's own `aa`.
 
+⁴ Works in QEMU, see the next section. Not tried on the TUF yet.
+
+### In QEMU: a full Tahoe install
+
+Tahoe 26.7.3 laid onto an APFS disk by `tools/m27/tahoe-install.sh` (no Apple installer app), booted by the same loader and kernel under QEMU on Windows. Software rendering, no GPU.
+
+| In QEMU | |
+| --- | :---: |
+| Boot to the login window, then log in to a pre-made user | ✅ |
+| Desktop: menu bar, clock, Control Center, Finder, Dock | ✅ |
+| Crashed agents relaunched by launchd | ✅ |
+| App-sandboxed agents (Siri, geod, routined, ScreenTimeAgent, ...) start | ✅ |
+| Wallpaper | ❌ (stays white) |
+| `cryptexd`, widget and app extensions | ❌ (crash) |
+
+To get there, the loader's stand-ins now answer more of what macOS asks:
+* **AMFI stand-in** (`tools/xcp/loadkexts.c`): every code signature counts as valid, and a binary that says it is an Apple platform binary is treated as one. Every launch-constraint and peer code-requirement check (`__mac_syscall("AMFI", 0x66)`) answers "matches".
+* **Sandbox stand-in**: issues a dummy extension token (`secinitd` aborts app-sandboxed agents without one). No sandbox is enforced.
+* **`posix_spawn`**: the 27 kernel rejects the 26 libsystem's crash counter, so a crashed agent could only be relaunched once. A loader patch skips that check.
+* **Login**: `tahoe-install.sh` writes the user's password hash and marks the setup screens done.
+
+**These switch off code signing, launch constraints and the app sandbox.** `TODO.md` lists each one and what it weakens. Treat a system booted this way as a test machine.
+
 ### Next
 
-1. Lay a full Tahoe 25G342 system onto an APFS volume from Recovery, and boot it with the same loader and kernel.
-2. Get through first boot: Setup Assistant or a pre-made user, software rendering at the panel's resolution.
-3. Then the hard ones: graphics acceleration, audio, battery and sleep.
+1. Fix the white wallpaper and the extension crashes in QEMU.
+2. Install and boot the same Tahoe on the TUF (`tools/m27/tahoe-stage.ps1`, then `tahoe-install.sh` from Recovery).
+3. Graphics acceleration (see below), then audio, battery and sleep.
+
+### NVIDIA graphics: plan
+
+[NullMoth's NVIDIA driver](https://github.com/nullmoth/nvidia-macos-driver) runs NVIDIA's open GPU kernel modules under macOS and translates Metal to Vulkan (NVK). It supports Turing and later, so the TUF's RTX 4050 Laptop (Ada) is in range. Its [Liberator](https://github.com/nullmoth/liberator) already loads `NVRM.kext` on macOS 27 kernels, which is what this loader boots. What it means here:
+* **Panel wiring.** The TUF's panel is wired to the Radeon 680M. Set the GPU mode to the NVIDIA GPU only (the MUX switch, "Ultimate" in Armoury Crate, where the model has it) so the RTX 4050 drives the panel directly. The other path, NullMoth's hybrid mode (`NMGopFB` on the Radeon, `nmhybrid=1`), has not run on a hybrid laptop yet.
+* **Two halves.** The kernel side (`NVRM`, `NVRMFB`, `NVRMAGDC`) has to be built for the 27 kernel; the accelerator (`NVAccel`) and Metal plugin for the 26 userspace (`NM_TAHOE=1`). Mixing them like this is untried.
+* **What it needs:** NVIDIA's GSP firmware 620.70.06, fetched from NVIDIA at install; `IONDRVSupport` left out of the collection so `NVRMFB` gets display 0; Above 4G Decoding on.
+* **License.** The kexts and plugin are PolyForm Noncommercial. They stay a separate add-on with credit and are never committed here.
 
 ## What this fork adds
 
