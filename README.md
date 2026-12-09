@@ -47,12 +47,15 @@ Tahoe 26.7.3 laid onto an APFS disk by `tools/m27/tahoe-install.sh` (no Apple in
 | Desktop: menu bar, clock, Control Center, Finder, Dock | ✅ |
 | Crashed agents relaunched by launchd | ✅ |
 | App-sandboxed agents (Siri, geod, routined, ScreenTimeAgent, ...) start | ✅ |
-| Wallpaper | ❌ (stays white) |
-| `cryptexd`, widget and app extensions | ❌ (crash) |
+| USB keyboard and tablet; typing into Safari and System Settings | ✅ |
+| Safari, System Settings, Finder windows | ✅ |
+| Widgets and other app extensions | ✅ mostly (a few still crash) |
+| Wallpaper, Spotlight | ❌ (QEMU has no Metal device, the likely cause) |
+| `cryptexd` | ❌ (needs a Preboot volume) |
 
 To get there, the loader's stand-ins now answer more of what macOS asks:
 * **AMFI stand-in** (`tools/xcp/loadkexts.c`): every code signature counts as valid, and a binary that says it is an Apple platform binary is treated as one. Every launch-constraint and peer code-requirement check (`__mac_syscall("AMFI", 0x66)`) answers "matches".
-* **Sandbox stand-in**: issues a dummy extension token (`secinitd` aborts app-sandboxed agents without one). No sandbox is enforced.
+* **Sandbox stand-in**: issues a dummy extension token (`secinitd` aborts app-sandboxed agents without one) and tells a process that applied a sandbox profile that it is sandboxed (libxpc aborts extensions otherwise). No sandbox is enforced.
 * **`posix_spawn`**: the 27 kernel rejects the 26 libsystem's crash counter, so a crashed agent could only be relaunched once. A loader patch skips that check.
 * **Login**: `tahoe-install.sh` writes the user's password hash and marks the setup screens done.
 
@@ -60,7 +63,7 @@ To get there, the loader's stand-ins now answer more of what macOS asks:
 
 ### Next
 
-1. Fix the white wallpaper and the extension crashes in QEMU.
+1. The remaining extension crashes and a Preboot volume for `cryptexd` (wallpaper and Spotlight wait for a GPU with Metal, so for real hardware).
 2. Install and boot the same Tahoe on the TUF (`tools/m27/tahoe-stage.ps1`, then `tahoe-install.sh` from Recovery).
 3. Graphics acceleration (see below), then audio, battery and sleep.
 
