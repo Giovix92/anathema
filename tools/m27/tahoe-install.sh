@@ -213,6 +213,128 @@ P="$NODE/users/anathema.plist"
 /usr/libexec/PlistBuddy -c 'Add :SystemVersionStampAsNumber integer 436667136' -c 'Add :SystemVersionStampAsString string 26.7.3' \
 	-c 'Add :BuildVersionStampAsNumber integer 52832960' -c 'Add :BuildVersionStampAsString string 25G342' \
 	"$V/Users/anathema/Library/Preferences/loginwindow.plist" >> "$LOG" 2>&1
+# The default wallpaper is an aerial video, which needs a GPU (and a download for most aerials), so without
+# graphics acceleration the desktop stays white. A static picture drawn by the image extension works without a GPU
+# (found by upstream on 27.3). Its Configuration is WallpaperImageExtension's ImageWallpaperConfiguration
+# (placement 4 = fill screen, background colour), as a binary plist inside this one.
+WP="$V/Users/anathema/Library/Application Support/com.apple.wallpaper/Store"
+/bin/mkdir -p "$WP"
+/bin/cat > "$WP/Index.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AllSpacesAndDisplays</key>
+	<dict>
+		<key>Linked</key>
+		<dict>
+			<key>Content</key>
+			<dict>
+				<key>Choices</key>
+				<array>
+					<dict>
+						<key>Configuration</key>
+						<data>
+						YnBsaXN0MDDSAQIDDF8QD2JhY2tn
+						cm91bmRDb2xvcllwbGFjZW1lbnTS
+						BAUGB1pjb2xvclNwYWNlWmNvbXBv
+						bmVudHNPEENicGxpc3QwMF8QF2tD
+						R0NvbG9yU3BhY2VHZW5lcmljUkdC
+						CAAAAAAAAAEBAAAAAAAAAAEAAAAA
+						AAAAAAAAAAAAAAAipAgJCgsjP9BQ
+						UFBQUFAjP9paWlpaWlojP+VVVVVV
+						VVUjP/AAAAAAAAAQBAgNHykuOUSK
+						j5ihqrMAAAAAAAABAQAAAAAAAAAN
+						AAAAAAAAAAAAAAAAAAAAtQ==
+						</data>
+						<key>Files</key>
+						<array>
+							<dict>
+								<key>relative</key>
+								<string>file:///System/Library/Desktop%20Pictures/Solid%20Colors/Electric%20Blue.png</string>
+							</dict>
+						</array>
+						<key>Provider</key>
+						<string>com.apple.wallpaper.extension.image</string>
+					</dict>
+				</array>
+				<key>EncodedOptionValues</key>
+				<data>
+				YnBsaXN0MDDRAQJWdmFsdWVz0QMEWXBsYWNlbWVudNEF
+				BlZwaWNrZXLRBwhSXzDRCQpSaWRaRmlsbFNjcmVlbggL
+				EhUfIiksLzI1AAAAAAAAAQEAAAAAAAAACwAAAAAAAAAA
+				AAAAAAAAAEA=
+				</data>
+				<key>Shuffle</key>
+				<string>$null</string>
+			</dict>
+			<key>LastSet</key>
+			<date>2026-12-09T12:00:00Z</date>
+			<key>LastUse</key>
+			<date>2026-12-09T12:00:00Z</date>
+		</dict>
+		<key>Type</key>
+		<string>linked</string>
+	</dict>
+	<key>Displays</key>
+	<dict/>
+	<key>Spaces</key>
+	<dict/>
+	<key>SystemDefault</key>
+	<dict>
+		<key>Linked</key>
+		<dict>
+			<key>Content</key>
+			<dict>
+				<key>Choices</key>
+				<array>
+					<dict>
+						<key>Configuration</key>
+						<data>
+						YnBsaXN0MDDSAQIDDF8QD2JhY2tn
+						cm91bmRDb2xvcllwbGFjZW1lbnTS
+						BAUGB1pjb2xvclNwYWNlWmNvbXBv
+						bmVudHNPEENicGxpc3QwMF8QF2tD
+						R0NvbG9yU3BhY2VHZW5lcmljUkdC
+						CAAAAAAAAAEBAAAAAAAAAAEAAAAA
+						AAAAAAAAAAAAAAAipAgJCgsjP9BQ
+						UFBQUFAjP9paWlpaWlojP+VVVVVV
+						VVUjP/AAAAAAAAAQBAgNHykuOUSK
+						j5ihqrMAAAAAAAABAQAAAAAAAAAN
+						AAAAAAAAAAAAAAAAAAAAtQ==
+						</data>
+						<key>Files</key>
+						<array>
+							<dict>
+								<key>relative</key>
+								<string>file:///System/Library/Desktop%20Pictures/Solid%20Colors/Electric%20Blue.png</string>
+							</dict>
+						</array>
+						<key>Provider</key>
+						<string>com.apple.wallpaper.extension.image</string>
+					</dict>
+				</array>
+				<key>EncodedOptionValues</key>
+				<data>
+				YnBsaXN0MDDRAQJWdmFsdWVz0QMEWXBsYWNlbWVudNEF
+				BlZwaWNrZXLRBwhSXzDRCQpSaWRaRmlsbFNjcmVlbggL
+				EhUfIiksLzI1AAAAAAAAAQEAAAAAAAAACwAAAAAAAAAA
+				AAAAAAAAAEA=
+				</data>
+				<key>Shuffle</key>
+				<string>$null</string>
+			</dict>
+			<key>LastSet</key>
+			<date>2026-12-09T12:00:00Z</date>
+			<key>LastUse</key>
+			<date>2026-12-09T12:00:00Z</date>
+		</dict>
+		<key>Type</key>
+		<string>linked</string>
+	</dict>
+</dict>
+</plist>
+PLIST
 /usr/sbin/chown -R 501:20 "$V/Users/anathema"
 /usr/bin/defaults write "$V/Library/Preferences/com.apple.loginwindow" autoLoginUser anathema >> "$LOG" 2>&1
 /usr/bin/printf '\034\347\063\127\272\331\260\213\243\271\037\175' > "$V/private/etc/kcpassword"
