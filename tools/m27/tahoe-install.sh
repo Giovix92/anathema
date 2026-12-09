@@ -32,10 +32,37 @@ say() { echo "$*"; echo "$*" >> "$LOG"; }
 die() { say "STOP: $*"; say "nothing after this point was done; install.log has the details"; exit 1; }
 used() { /bin/df -m "$V" | /usr/bin/tail -1 | /usr/bin/awk '{print $3}'; }
 
+# Raw mode (tahoe-raw.sh sets RAW and MAP). On the TUF, Recovery's FSKit msdos service held TAHOESTG open and
+# mount_msdos said "Resource busy", while raw reads still worked. So each staged piece is read straight from the raw
+# partition, at the offsets tahoe-raw.py found from Windows; the small files are already copied next to this script.
+RAW=${RAW:-}
+names() {
+	if [ -z "$RAW" ]; then /bin/ls -1 $1; return; fi
+	/usr/bin/awk '{print $1}' "$MAP" | /usr/bin/sort | while read -r n; do case "$n" in $1) echo "$n" ;; esac; done
+}
+piece() {
+	set -- $(/usr/bin/grep "^$1 " "$MAP")
+	size=$2
+	shift 2
+	for r in "$@"; do
+		t=${r#*:}
+		/bin/dd if="$RAW" bs=${r%%:*} skip=${t%:*} count=${t#*:} 2>/dev/null
+	done | /usr/bin/head -c $size
+}
+pieces() {
+	if [ -z "$RAW" ]; then /bin/cat $1; return; fi
+	for f in $(names "$1"); do piece $f; done
+}
+
 say "tahoe-install $(date)"
 
 # --- 1. the staging partition, and the placeholder just before it on the same disk
-DEV=$(/bin/df "$S" | /usr/bin/tail -1 | /usr/bin/awk '{print $1}')
+if [ -n "$RAW" ]; then
+	DEV=/dev/${RAW#/dev/r}
+	say "raw mode: reading the staged pieces from $RAW"
+else
+	DEV=$(/bin/df "$S" | /usr/bin/tail -1 | /usr/bin/awk '{print $1}')
+fi
 case "$DEV" in /dev/disk*s*) ;; *) die "cannot tell which partition $S is on (df says $DEV)" ;; esac
 B=${DEV#/dev/}
 DISK=${B%s*}
@@ -61,12 +88,24 @@ esac
 
 # --- 2. the staged files are complete
 cd "$S" || die "cannot cd to $S"
-for f in md5.txt os.md5 app.md5 links.txt payload.aa.000 os.aa.000 app.aa.000; do
+for f in md5.txt os.md5 app.md5 links.txt; do
 	[ -f "$f" ] || die "$f is missing from $S"
+done
+for f in payload.aa.000 os.aa.000 app.aa.000; do
+	[ -n "$(names $f)" ] || die "$f is missing from $S"
 done
 say "checking md5 of the staged pieces (about 25 GB, a few minutes)"
 /bin/cat md5.txt os.md5 app.md5 | /usr/bin/sort > /tmp/want.md5
-/sbin/md5 -r payload.aa.* os.aa.* app.aa.* | /usr/bin/sort > /tmp/have.md5
+if [ -z "$RAW" ]; then
+	/sbin/md5 -r payload.aa.* os.aa.* app.aa.* | /usr/bin/sort > /tmp/have.md5
+else
+	: > /tmp/have.raw
+	for f in $(names 'payload.aa.*') $(names 'os.aa.*') $(names 'app.aa.*'); do
+		echo "  $f"
+		echo "$(piece $f | /sbin/md5 -q) $f" >> /tmp/have.raw
+	done
+	/usr/bin/sort /tmp/have.raw > /tmp/have.md5
+fi
 # Recovery has no cmp or diff
 if [ "$(/bin/cat /tmp/want.md5)" != "$(/bin/cat /tmp/have.md5)" ]; then
 	{ echo "expected:"; /bin/cat /tmp/want.md5; echo "found:"; /bin/cat /tmp/have.md5; } >> "$LOG"
@@ -107,7 +146,7 @@ say "new volume $V, UUID $UUID"
 # --- 4. the system payload (aa runs in the background, the loop prints how far it got)
 extract() {
 	say "extracting $1 ($2)"
-	( /bin/cat $1 | /usr/bin/aa extract -d "$V" 2>> "$LOG"; echo $? > /tmp/aa.rc ) &
+	( pieces "$1" | /usr/bin/aa extract -d "$V" 2>> "$LOG"; echo $? > /tmp/aa.rc ) &
 	p=$!
 	while kill -0 $p 2>/dev/null; do
 		/bin/sleep 20
