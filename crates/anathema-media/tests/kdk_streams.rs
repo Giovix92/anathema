@@ -258,7 +258,7 @@ mod task7 {
         assert!(download_verified(url, &target, 6334, sha, &mut |_, _| {}).unwrap_err().to_string().contains("expected 6334"));
     }
 
-    /// Extracts a real KDK and compares with a tree made by tools/kdk_*.py, when KDK_DMG and
+    /// Extracts a real KDK and compares with a tree made by tools/extract/kdk_*.py, when KDK_DMG and
     /// KDK_REF are set.
     #[test]
     #[ignore]

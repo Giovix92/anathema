@@ -41,7 +41,7 @@ honours. Then: `DK: AppleUserUSBHostHIDDevice::start(IOUSBHostInterface) ok`,
 `DK: AppleUserHIDEventDriver::start(IOHIDInterface) ok`, for both keyboard and mouse.
 
 Result (`oc/stick_dk.img` = both loader patches, collection with `IONDRVSupport` + `lifs`, lifs in the load list,
-`dk=0x8001`; root `oc/ws_sample6.img` = bluetoothd booted out at 75 s; WHPX, `tools/qemu_runroot_ui.ps1`): at 250 s
+`dk=0x8001`; root `oc/ws_sample6.img` = bluetoothd booted out at 75 s; WHPX, `tools/qemu/qemu_runroot_ui.ps1`): at 250 s
 still the Apple logo, **at 360 s and 420 s the Language Chooser window: globe icon, "Language", the list with
 English selected, the continue arrow and the licence line.** Fully rendered text and controls on the IONDRV
 framebuffer, no GPU.
@@ -122,7 +122,7 @@ never paints, update 18, cause unknown).
 
 Not done: the bar was at its start in all three dumps (about 3 minutes apart at most), so it is not known whether
 it advances or what comes after it; nothing checked on the Ryzen; the proper `xcp3.bin` rebuild with a fourth
-entry (repo `tools/loadkexts.c` now has it) instead of the string overwrite.
+entry (repo `tools/xcp/loadkexts.c` now has it) instead of the string overwrite.
 
 ## Update 20: `diskarbitrationd` is blocked, which is what authd waits on (2026-11-28)
 
@@ -146,7 +146,7 @@ Next: find why `fskitd` exits 1 (its own error output), and symbolize diskarbitr
 
 ## Update 19: what the recovery UI waits on (`sample` from inside the guest) (2026-11-28)
 
-Method: `/usr/bin/sample` exists on the recovery root and works. `tools/diag_sample.sh` replaces rift's `diag.sh`
+Method: `/usr/bin/sample` exists on the recovery root and works. `tools/windowserver/diag_sample.sh` replaces rift's `diag.sh`
 on a copy of the root (edited on the Mac with a read-write mount of a copy; only the changed 4 KiB blocks are
 sent to the PC and applied to a copy of `ws_control.img` after checking the base md5). Output goes to the serial log.
 
@@ -211,7 +211,7 @@ find what makes the first WindowServer instance hold off painting.
 
 ## Update 17: WindowServer runs and takes the display in QEMU (2026-11-28)
 
-The crash from update 16, located (`tools/wsstack/trace_crash_regs.sh`, `dsc_sym.py`):
+The crash from update 16, located (`tools/windowserver/stack/trace_crash_regs.sh`, `dsc_sym.py`):
 - Saved user state of the faulting thread, read in the kernel at `exception_triage`: current thread is
   `%gs:0x10`, its saved state pointer is thread `+0x98`, RIP at index 23 of the 64-bit state. Both crashes are
   WindowServer, RIP `0x7ff804a7fda5`, instruction `mov 0x10(%rbx),%ecx` with `rbx = 0`.
@@ -261,7 +261,7 @@ more patches and newer `xcp*.bin` blobs than the repo. So the patch was tested b
 - WindowServer now dies with `SIGSEGV` 165 ms and 40 ms after its two spawns; every later attempt is
   `posix_spawn(.../WindowServer), error 0x16 - Invalid argument` (12 times in 200 s).
 
-The crash (one TCG run, `hbreak` on `exception_triage`, `tools/wsstack/trace_exception.sh`): `EXC_BAD_ACCESS`,
+The crash (one TCG run, `hbreak` on `exception_triage`, `tools/windowserver/stack/trace_exception.sh`): `EXC_BAD_ACCESS`,
 `KERN_INVALID_ADDRESS`, fault address `0x10`, so a read through a null pointer at offset 0x10. Only the first
 exception was captured (gdb's batch loop stopped after one hit) and it is assumed, not proven, to be WindowServer's.
 The user RIP was not recovered, so the faulting function is unknown. In QEMU there is no display at all, so a
@@ -275,7 +275,7 @@ cache on the root; (3) run the patched stick on the Ryzen, where `NVRMFB` can at
 
 Trace (QEMU TCG, gdb attached from reset, `hbreak` on `IOService::_adjustBusy(int, bool)` at `0xffffff80009e23c0`,
 every call logged with `this`, delta, the top provider's `__state[1]` and a frame-pointer backtrace; 234 calls up to
-the hang; `tools/wsstack/trace_adjustbusy.sh`, `busy_net.py`). Hardware watchpoints did not work from a gdb batch
+the hang; `tools/windowserver/stack/trace_adjustbusy.sh`, `busy_net.py`). Hardware watchpoints did not work from a gdb batch
 script against this stub ("Cannot execute this command while the target is running"), hence the breakpoint log.
 
 - Net busy per object over the whole boot: the root (`IOPlatformExpertDevice`) is `+1`, everything else nets to
@@ -288,7 +288,7 @@ script against this stub ("Cannot execute this command while the target is runni
   boot `kernelmanagerd` runs but that message never arrives (inferred from the count; the daemon's own state was
   not inspected). So every `IOKitWaitQuiet` caller without a timeout blocks forever: WindowServer and `bluetoothd`.
 
-Experiment (`tools/wsstack/skip_kextd_busy.sh`): same boot, gdb changes that one call to `adjustBusy(0)` and then
+Experiment (`tools/windowserver/stack/skip_kextd_busy.sh`): same boot, gdb changes that one call to `adjustBusy(0)` and then
 just continues.
 - The hang is gone. WindowServer now runs about 3 s and dies: `exited due to SIGSEGV | sent by exc handler`,
   twice in a row (pids 93 and 103).
@@ -314,7 +314,7 @@ Method: QEMU TCG in rift's WSL (`-machine q35 -cpu EPYC-Rome -m 2G -s`, `stick71
 `-cpu Haswell` panics with an invalid opcode at 42 s). Once the log shows `did not exit 9 seconds after SIGKILL`,
 gdb stops the guest inside the kernel (`hbreak` on `_thread_block_reason`, so the kernel CR3 is live) and
 `monitor pmemsave` writes guest RAM to `/tmp/wsmem.bin` on the PC. Everything after that is offline on the snapshot
-(`tools/wsstack/`: page-table walk, thread and task lists, symbols from `llvm-nm` on the kernel + `xkc_full.map`).
+(`tools/windowserver/stack/`: page-table walk, thread and task lists, symbols from `llvm-nm` on the kernel + `xkc_full.map`).
 
 Layout facts for this kernel (xnu-13432.41.4~25), from the snapshot: `_threads` and `_tasks` are old-style queues
 (the pointers address the element base, not the link field). Thread: list link `+0x610`, task `+0x630`, kernel
@@ -380,12 +380,12 @@ What I did (all on copies; nothing written to the stick or to any original):
   `com.apple.private.exclaves.colclave-host` and nothing else change (533 single-byte edits qualified; this is the closest to the
   original, 1 char). The Mac mounted the patched copy read-only; macOS's own decmpfs decompresses it to a file that differs from the
   original in exactly 2 bytes (offsets 24763 and 28224, `n` -> `l`). APFS data blocks have no checksum, so one byte is the whole patch.
-  Tools: `tools/ws_decmpfs_patch.py` (finds the edit and patches an image copy, reproduced the manual result byte for byte),
-  `tools/stick_ws_byte_patch.py` (check/apply/revert on a partition or image, verifies 48 bytes of context first).
+  Tools: `tools/windowserver/ws_decmpfs_patch.py` (finds the edit and patches an image copy, reproduced the manual result byte for byte),
+  `tools/windowserver/stick_ws_byte_patch.py` (check/apply/revert on a partition or image, verifies 48 bytes of context first).
 - Patched image: Mac `~/aiyansclaude-work/ws2/p3_patched.img` (1517238784 B, sha256 starts `2c21545c86f8ff01`; the unpatched backup
   `stick_p3_now.img` is `4f54a554a9f4...`). On the PC: `E:\stickcopy\oc\ws_patched.img` and `ws_control.img` (same stick root, byte
   reverted), each wrapped in the GPT of `apfs_root.img`.
-- QEMU (WHPX, EPYC-Rome, 240 s, `tools/qemu_runroot_oc.ps1`), both images: launchd spawns WindowServer fine ("Successfully spawned
+- QEMU (WHPX, EPYC-Rome, 240 s, `tools/qemu/qemu_runroot_oc.ps1`), both images: launchd spawns WindowServer fine ("Successfully spawned
   WindowServer[87]", xpcproxy ok, no posix_spawn error). The first instance cannot be killed (the root's `diag.sh` kickstart -k at +45 s sends SIGTERM,
   then SIGKILL, then "service is still not a zombie, abandoning": the process is stuck in the kernel), the re-spawn runs. The patched and control
   runs are indistinguishable. Same result in riftsclaude's earlier `stick71.log` (Nov 27) on the older root.
@@ -399,21 +399,21 @@ Findings:
 READY-FOR-STICK (rift decides; I did not touch the stick). Fastest, smallest: write ONE byte into the stick's partition 3 (APFS), offset
 891391918 bytes from the partition start, `e6` -> `82`. Everything else stays. Steps for whoever holds the stick:
 1. Back up partition 3 first (the Mac backup of 2026-11-28 19:08 is in `ssh/p3/stick_p3_now.img`; if the stick root changed since, take a new one).
-2. `python3 tools/stick_ws_byte_patch.py <partition-or-image> --check` (must print `e6`), then `--apply` (prints `wrote 82`). Partition-3 as a raw device
+2. `python3 tools/windowserver/stick_ws_byte_patch.py <partition-or-image> --check` (must print `e6`), then `--apply` (prints `wrote 82`). Partition-3 as a raw device
    needs admin, or pass the whole stick with `--base <partition 3 start in bytes>`. `--revert` undoes it.
 3. Boot the stick. In launchd's console log look for `system/com.apple.WindowServer` lines: `posix_spawn` error/code, `xpcproxy exited`, or
    "Successfully spawned".
-4. If it STILL fails with errno 2: run `python3 tools/stick_ws_byte_patch.py <target> --diag-audiomxd` (rewrites the 82-byte `diag.sh` to kickstart
+4. If it STILL fails with errno 2: run `python3 tools/windowserver/stick_ws_byte_patch.py <target> --diag-audiomxd` (rewrites the 82-byte `diag.sh` to kickstart
    `audiomxd` instead, same length, byte-round-trip checked; `--diag-revert` undoes). Same errno 2 on audiomxd means the problem is not WindowServer-specific
    (it then isn't the conclave key either, since the patched WindowServer is no longer a conclave host; audiomxd still is). Send the launchd lines.
-`tools/wsdiag.sh` can't be installed offline (needs a file of more than 82 bytes), so it stays unused unless a helper stage exists.
+`tools/windowserver/wsdiag.sh` can't be installed offline (needs a file of more than 82 bytes), so it stays unused unless a helper stage exists.
 
 ## Update 12: the kext collection has no graphics stack (2026-11-28) (wrong for the real stick, see update 13)
 
 Follow-up to update 11, repo and PC read-only.
 
 - `tools/kc-roots.txt` lists 48 kexts and none of them is graphics: no `IOGraphicsFamily`, `IONDRVSupport`,
-  `IOAcceleratorFamily2` or any GPU driver. `tools/loadkexts.c` loads three more at runtime (`tmpfs` and the two
+  `IOAcceleratorFamily2` or any GPU driver. `tools/xcp/loadkexts.c` loads three more at runtime (`tmpfs` and the two
   `AppleFSCompression` types), also none graphics. The QEMU serial log has no `NVDA`/`nvidia`/`IOFramebuffer` line.
   So no `IOFramebuffer` object can exist on this boot, in QEMU or on the Ryzen, and a WindowServer that does spawn
   has no display to open. This matches the open `TODO.md` item "Graphics. A framebuffer driver and then the NVIDIA driver".
@@ -424,7 +424,7 @@ Follow-up to update 11, repo and PC read-only.
 
 Proposed next experiment (QEMU only, one KC rebuild): add `com.apple.iokit.IOGraphicsFamily` and
 `com.apple.iokit.IONDRVSupport` to `tools/kc-roots.txt`, rebuild with `mkkc.sh`, boot with
-`tools/qemu_runroot_shot.ps1`, and look for `IONDRVFramebuffer` in the log and a changed screendump. If the
+`tools/qemu/qemu_runroot_shot.ps1`, and look for `IONDRVFramebuffer` in the log and a changed screendump. If the
 framebuffer attaches and WindowServer still hangs, take its kernel stack with the QEMU gdb stub.
 
 On the external proposal (written against updates 1 to 7): its Stage 0 check is now done for QEMU (the line is a
@@ -458,7 +458,7 @@ Next, in order: (1) check the kext collection for `IOGraphicsFamily` + `IONDRVSu
 publishes the boot framebuffer (`boot_args.Video`, the `AAPL,boot-display` / IONDRV device-tree bits) so
 `IONDRVFramebuffer` can match; (2) get WindowServer's stderr (run logd, or a wrapper that redirects fd 2 to
 `/dev/console`); (3) find where pid N sleeps (kernel stack via the QEMU gdb stub, or `spindump`-style sampling from
-`diag.sh` before the kickstart). `tools/qemu_runroot_shot.ps1` is the run script with the two screendumps.
+`diag.sh` before the kickstart). `tools/qemu/qemu_runroot_shot.ps1` is the run script with the two screendumps.
 
 ## Update 10: ssh retried once on request, still denied (2026-11-28)
 
@@ -480,7 +480,7 @@ publishes the boot framebuffer (`boot_args.Video`, the `AAPL,boot-display` / ION
 - State is unchanged: the root image is local (`p3`), but QEMU still lacks rift's 27 kernel, `xkc_full.bin` and
   `payload_hfs.img`. Branch `overnight/opus` is 4 commits ahead of origin (`ac69e88`, `fe8caa7`, `17a8197`, `3e9a536`
   plus this one), unpushed.
-- The decisive run, once anyone has the PC: boot a stick built with `tools/wsdiag.sh` (T1 direct exec, T6 kickstart of
+- The decisive run, once anyone has the PC: boot a stick built with `tools/windowserver/wsdiag.sh` (T1 direct exec, T6 kickstart of
   `audiomxd`/`mobileassetd`) and send every `wsdiag:` line plus the exact WindowServer failure line (code 2, `0x6f` or `0xa1`).
 
 ## Update 8: checks on the real root image, QEMU not possible here (2026-11-28)
@@ -521,7 +521,7 @@ kernel (27 KDK, rift's `~/anathema-work/x86k/kernel`), `xkc_full.bin`, the built
 set and the NVIDIA payload image. The loader builds, but nothing Apple-side is in this work dir (the 27 kernel is
 not in `dl2`, which holds the Tahoe installer only). QEMU itself exists (`/opt/homebrew/bin/qemu-system-x86_64`).
 
-Step 3, `tools/ws_neutralize_conclave.py`: run on a copy of the extracted `ws.bin` (in `p3/`). Result: 2
+Step 3, `tools/windowserver/ws_neutralize_conclave.py`: run on a copy of the extracted `ws.bin` (in `p3/`). Result: 2
 occurrences renamed (the XML and DER entitlements), exactly 2 bytes differ, output is still a thin x86_64 Mach-O,
 and `codesign -d --entitlements` on the copy no longer lists `conclave-host`. The script works; no bug found. It
 can't tell us whether the spawn error changes without a boot. Caveat: `codesign -v` on the copy now says `invalid signature (code or signature have been modified)`. The kernel's own
@@ -529,7 +529,7 @@ code-signing validation (`cs_validate_csblob`, not AMFI; verify for xnu-13432) m
 whether or not conclave matters, so a changed error from this copy proves nothing alone. The cleaner experiment is the
 ad hoc re-sign control/test pair in update 6.
 
-Tool fix: `tools/rundisk2.sh` hard-coded Debian OVMF paths; it now falls back to Homebrew's edk2 firmware
+Tool fix: `tools/qemu/rundisk2.sh` hard-coded Debian OVMF paths; it now falls back to Homebrew's edk2 firmware
 (`bash -n` only; not run).
 
 Boot artifacts: none. Remounted read-only: that image is pre-boot (no `private/var/log`; the only files newer than the
@@ -537,7 +537,7 @@ Boot artifacts: none. Remounted read-only: that image is pre-boot (no `private/v
 plists). `diag.sh` is `sleep 45; launchctl kickstart -k system/com.apple.WindowServer` (rift's, not copied).
 So the errno 2 shows up when WindowServer is kickstarted; WindowServer, `audiomxd` and `mobileassetd` are all
 on demand (no `RunAtLoad`; `mobileassetd` has `KeepAlive PathState`). "Does audiomxd run?" therefore has no passive
-answer: it must be kickstarted. `tools/wsdiag.sh` T6 (new, untested) does that for `audiomxd` and `mobileassetd`.
+answer: it must be kickstarted. `tools/windowserver/wsdiag.sh` T6 (new, untested) does that for `audiomxd` and `mobileassetd`.
 
 QEMU, exact needs: the root is now local (`p3`), so `final.img` is no longer required, only rift's 27 kernel
 (`~/anathema-work/x86k/kernel`), `xkc_full.bin` and `payload_hfs.img` for `mkdisk4.sh`. They are Apple-derived and
@@ -620,7 +620,7 @@ blob (profile name, container), and file actions (stdin/out/err open of `/dev/nu
 for WindowServer). Nothing in that list is unique to WindowServer except: process type `Interactive`, the
 profile name, and the MachServices. In the kernel, the one piece that can return ENOENT by *name lookup* is the
 real Sandbox kext (named profile not found); on this boot only the stand-in is registered and its policy has no
-spawn/exec hook (`tools/loadkexts.c`, verify the kernel doesn't require one for a `"Sandbox"` blob).
+spawn/exec hook (`tools/xcp/loadkexts.c`, verify the kernel doesn't require one for a `"Sandbox"` blob).
 
 ### What this does and does not say about the kernel
 
@@ -739,7 +739,7 @@ macOS libcompression, then running `codesign` on them):
 
 ### Experiments (PROPOSED, UNTESTED, NOT in the tree)
 
-- **E1: wsdiag T1/T2/T3/T4** (in the tree, `tools/wsdiag.sh`). T1 (direct exec from `sh`) is the
+- **E1: wsdiag T1/T2/T3/T4** (in the tree, `tools/windowserver/wsdiag.sh`). T1 (direct exec from `sh`) is the
   discriminator: if the binary runs there, the kernel exec path is fine and the failure is the
   launchd/xpcproxy spawn. A proposed **T3b** (not in the tree) is T3 plus `POSIXSpawnType Interactive`,
   original binary.
@@ -762,10 +762,10 @@ macOS libcompression, then running `codesign` on them):
 
 ## wsdiag: a boot-time bisect (2026-11-28)
 
-Desk analysis is exhausted (updates 1-5). `tools/wsdiag.sh` + `tools/com.anathema.wsdiag.plist` are a
+Desk analysis is exhausted (updates 1-5). `tools/windowserver/wsdiag.sh` + `tools/windowserver/com.anathema.wsdiag.plist` are a
 launchd daemon that runs on the booted root, waits 60 s (so launchd's own attempt has happened) and
 prints short `wsdiag:` lines to the console. Not run anywhere yet (only `sh -n` and `plutil -lint`).
-`tools/patchroot2.sh` copies both into the recovery root if the helper root carries them in
+`tools/images/patchroot2.sh` copies both into the recovery root if the helper root carries them in
 `/usr/local/bin` (same way as `mountpayload.sh`; the helper root is built outside the repo).
 
 Tests, each isolating one variable:
@@ -774,7 +774,7 @@ Tests, each isolating one variable:
 - **T1** exec the original path directly from `sh` in the background: no job attributes, no xpcproxy.
 - **T2** `cat` the binary to `/tmp/ws.copy` and exec that: keeps the embedded signature, drops decmpfs.
 - **T3** the same binary as a plain launchd job (no `POSIXSpawnType`, no `MachServices`).
-- **T4** `launchctl kickstart -k` of the real job (timing; `tools/startws.sh` does this after 45 s).
+- **T4** `launchctl kickstart -k` of the real job (timing; `tools/windowserver/startws.sh` does this after 45 s).
 
 How to read it (verify; the output wording is a guess):
 
@@ -945,7 +945,7 @@ nor (b) fits and the next step is not another desk check. It needs a boot with k
 `posix_spawn`/`exec_activate_image` return paths (a code change, outside the read-only constraint) or a
 QEMU boot of an equivalent root.
 
-### `tools/patchroot2.sh` commits
+### `tools/images/patchroot2.sh` commits
 
 The recommendation from update 4 stands: drop `acec94d` and `d719392`. No hypothesis motivates them,
 and the first writes to the root.
@@ -1044,7 +1044,7 @@ and nothing needs a read-write mount.
    `..namedfork/rsrc` size for WindowServer, xpcproxy, launchd and syslogd. Compare sizes and whether
    the fork is embedded or stream-backed. Informs #2.
 
-### The two speculative commits on `tools/patchroot2.sh`
+### The two speculative commits on `tools/images/patchroot2.sh`
 
 `acec94d` (prints the patched WindowServer plist and runs `mkdir -p` on the parent directory of any
 stdout/stderr path) and `d719392` (swaps `dirname` for `${p%/*}` inside it) were written assuming
@@ -1103,7 +1103,7 @@ the question is whether it would also break xpcproxy.
 | `#!` interpreter missing | yes | n/a: WindowServer is a Mach-O, unless decompression returns the wrong bytes | low |
 | decmpfs / resource fork read failing **for this file only** (stream-backed vs embedded fork, chunk count, damaged fork) | unusual: missing xattr is `ENOATTR`, a failed read is usually `EIO` / `ENOTSUP`, a short or empty read is `ENOEXEC`; ENOENT needs an odd mapping in APFS or decmpfs (verify) | no, the failure would be file-specific | open, low-medium |
 | a failed vnode-pager page-in of the compressed file | no: page-in errors come later, as a crash or kill, not a spawn errno | yes if systemic | ruled out |
-| sandbox, AMFI, trust cache, launch constraints | no: these give `EPERM` / `EACCES` or a `CODESIGNING` kill. Also the sandbox stand-in only fills `mpo_policy_syscall` (`ops + 0x3a8`, `tools/loadkexts.c`), so it has no exec hook, and the AMFI stand-in returns 0 for every call (`install_amfi_standin`) | yes for any global effect | ruled out for ENOENT |
+| sandbox, AMFI, trust cache, launch constraints | no: these give `EPERM` / `EACCES` or a `CODESIGNING` kill. Also the sandbox stand-in only fills `mpo_policy_syscall` (`ops + 0x3a8`, `tools/xcp/loadkexts.c`), so it has no exec hook, and the AMFI stand-in returns 0 for every call (`install_amfi_standin`) | yes for any global effect | ruled out for ENOENT |
 | posix_spawn **file actions** for `StandardOutPath` / `StandardErrorPath` (open fails because the parent directory doesn't exist) | yes, if launchd passes them as spawn file actions rather than opening them itself (verify) | no, the paths are per job | **refuted** by update 4: the plist has no `StandardOutPath` / `StandardErrorPath` |
 | the spawn targets **a different binary** than WindowServer: a job-specific helper or trampoline, a conclave or other special spawn path that some underscore key left after the `_Conclave` strip still selects, or an `xpcproxy` re-exec | yes, the helper path may not exist on this (Tahoe-era) root | no, ordinary jobs don't use it | **refuted** by update 4 as far as the plist goes (4 keys, no leftover `_` key, nothing that selects a helper); a spawn-time helper that is not in the plist is still unexcluded (verify) |
 | `UserName` / `GroupName` lookup failing (for example `_windowserver` missing) | not normally: launchd reports a user-lookup error, not a spawn errno (verify) | no | low |
@@ -1174,7 +1174,7 @@ The loader, the kext collection tooling and the patches never handle, patch, stu
 `com.apple.decmpfs`, resource forks or `vnode_pager`. I searched for decmpfs, FSCompression,
 compression, ResourceFork, rsrc, lzvn, lzfse, zlib and xattr. Every hit is in one of these:
 
-- **`tools/loadkexts.c`** (built into `xcp3.bin`, hooked in by `install_loadkexts`,
+- **`tools/xcp/loadkexts.c`** (built into `xcp3.bin`, hooked in by `install_loadkexts`,
   `crates/anathema-xboot/src/main.rs` around line 777: "starts kexts that have no matching personality
   (tmpfs, the fs compression types) ... right before launchd starts"). It calls
   `OSKext::loadKextWithIdentifier` for three kexts:
@@ -1193,7 +1193,7 @@ compression, ResourceFork, rsrc, lzvn, lzfse, zlib and xattr. Every hit is in on
     (verify).
   - So a collection built from the repo's lists probably has **no decmpfs decompressor**, and the
     `loadkexts` calls for them would fail.
-  - The stick, however, boots `xkc_full.bin` (`tools/finalize.sh:6`), which is built outside the repo.
+  - The stick, however, boots `xkc_full.bin` (`tools/images/finalize.sh:6`), which is built outside the repo.
     Whether it contains them is unknown (verify).
 - `crates/anathema-media/src/apfs.rs:586-651`: the repo's own read-only APFS reader. It decodes
   decmpfs types 3, 4, 7, 8, 11, 12, 13 and 14 from `com.apple.decmpfs` and `com.apple.ResourceFork`.
@@ -1227,7 +1227,7 @@ What could still differ for WindowServer:
 - **A failure in that one file's resource fork.** It could be a stream-backed (large) fork where
   xpcproxy's is embedded, or a damaged fork (hypothesis B).
 - **Timing.** If WindowServer is started before `loadkexts` has registered the decompressor, its read
-  would fail while later ones succeed (hypothesis C). `tools/startws.sh` waits 45 s before kickstarting,
+  would fail while later ones succeed (hypothesis C). `tools/windowserver/startws.sh` waits 45 s before kickstarting,
   which suggests timing was already a suspect.
 
 ### Where errno 2 could come from (ENOENT, given the binary exists)
@@ -1339,9 +1339,9 @@ Evidence that kernel and userspace come from different builds:
   - the comment above `install_amfi_standin`: "tahoe's amfi can't serve the 27 kernel's entitlement
     bridge"
 - The helper root is built from **Tahoe's x86_64 software-update ramdisk**:
-  `tools/fixlinks.py:2` reads `~/tahoe/su/AssetData/usr/standalone/update/ramdisk/x86_64SURamDisk.dmg`
+  `tools/extract/fixlinks.py:2` reads `~/tahoe/su/AssetData/usr/standalone/update/ramdisk/x86_64SURamDisk.dmg`
   (commit bff31aa, "build a real hfs+ root from the x86_64 ramdisk").
-- The APFS recovery root (`/tmp/full.img` partition 4 in `tools/finalize.sh`) is built outside the
+- The APFS recovery root (`/tmp/full.img` partition 4 in `tools/images/finalize.sh`) is built outside the
   repo, and **nothing in the repo records its build**. Given the above, it is most likely a Tahoe-era
   x86_64 BaseSystem. That is an inference, not checked.
 
@@ -1368,13 +1368,13 @@ How to confirm (no hardware needed, on the built image):
 
 If the root that boots is closer to an update or restore ramdisk than to a full recovery BaseSystem,
 there may be no WindowServer binary at all. An update ramdisk has no GUI. Evidence: the repo does use
-the SU ramdisk for the helper root (`tools/fixlinks.py`, `tools/mkroot.sh`). `tools/mkdisk4.sh` and
-`tools/finalize.sh` say the final stick boots the APFS recovery container, not the helper. Step 2
+the SU ramdisk for the helper root (`tools/extract/fixlinks.py`, `tools/images/mkroot.sh`). `tools/images/mkdisk4.sh` and
+`tools/images/finalize.sh` say the final stick boots the APFS recovery container, not the helper. Step 2
 above settles it.
 
 ### 3. The `_Conclave` strip (contributing, unlikely to be the direct cause)
 
-`tools/patchroot.sh:23-30` and `tools/patchroot2.sh:20-26` run
+`tools/images/patchroot.sh:23-30` and `tools/images/patchroot2.sh:20-26` run
 `sed -e '/_Conclave/{N;d;}'` on `com.apple.WindowServer.plist` (and `com.apple.audiomxd.plist`). That
 deletes the key line and **one** following line.
 
@@ -1425,7 +1425,7 @@ error wouldn't be errno 2.
 
 - `diag.sh` and `com.anathema.diag.plist` are copied by `patchroot2.sh:42-45` and read by
   `finalize.sh` ("diag: start"), but **neither file is in the repo**.
-- `tools/startws.sh` (sleep 45, then `launchctl kickstart -k system/com.apple.WindowServer`) is not
+- `tools/windowserver/startws.sh` (sleep 45, then `launchctl kickstart -k system/com.apple.WindowServer`) is not
   installed by any script in the repo.
 - There is no record of the BaseSystem build or of how `/tmp/full.img`, `xkc_full.bin` and
   `payload_hfs.img` were made. `tools/kc-roots.txt` has no IOSurface, IOGraphics or IOAccelerator
@@ -1438,7 +1438,7 @@ error wouldn't be errno 2.
 
 1. On the built `final.img` (any Mac or Linux box, read-only): run the four checks under #1, plus
    `plutil -lint` on the patched plist. This most likely settles #1, #2 and #3 without booting anything.
-2. Boot `final.img` in QEMU with `tools/rundisk2.sh` and a kickstart of WindowServer, and grep the
+2. Boot `final.img` in QEMU with `tools/qemu/rundisk2.sh` and a kickstart of WindowServer, and grep the
    serial log for the same `posix_spawn` error. That separates "always broken" from "real hardware
    only".
 3. Commit `diag.sh`, `com.anathema.diag.plist`, and a note of the BaseSystem build, so the root can be

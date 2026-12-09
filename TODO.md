@@ -2,6 +2,10 @@
 
 Open work, roughly in order. Pick one and say so in a GitHub issue.
 
+## What a stick weakens
+Testers should know these checks are relaxed on every boot:
+- **APFS key services.** apfs no longer waits for AppleKeyStore (not in the collection) when it needs a volume key; it is told the service is missing. Encrypted volumes, such as a FileVault Data volume on an internal disk, fail to mount and stay locked instead of hanging mount_apfs and the recovery UI. Nothing is unlocked; it only means recovery cannot open them.
+
 ## Getting to the installer
 - [ ] **WindowServer on real hardware.** The current blocker: launchd's `posix_spawn` of WindowServer fails with errno 2 (`ENOENT`). Suspected cause: the macOS 27 kernel running with a userspace from a different build. Not confirmed. In QEMU WindowServer now starts and stays up; those fixes have not been tried on the real PC.
 - [ ] **Real Sandbox policy.** A stand-in Sandbox policy in the loader now keeps launchd's service lookups working. Loading Apple's Sandbox kext still panics ("shenanigans", `evaluate.c`): it needs the platform sandbox profile.
@@ -39,6 +43,6 @@ Open work, roughly in order. Pick one and say so in a GitHub issue.
 - [x] **Clean up Cargo & clippy warnings.** Removed the ignored `[profile.release]` in `crates/anathema-setup/Cargo.toml`, fixed the `unreachable pattern` in `anathema-xlat`, and fixed `f32` fallback warnings in `anathema-setup`.
 - [x] **Triage `tools/` scripts.** Added `tools/README.md` summarizing the scripts by role (obsolete script archival/removal is still open).
 - [x] **Expand `CONTRIBUTING.md`.** Added a quick-start guide covering Rust toolchain setup, running unit tests, building `anathema-xboot`, and a crate overview.
-- [ ] **Port remaining `tools/` staging scripts to `anathema-setup`.** `crates/anathema-setup/src/gpt.rs` and `anathema-esp --gpt-out` now handle GPT disk image assembly (porting `tools/mkdisk*.sh`). Root/payload image staging (`mkroot.sh`, `patchroot*.sh`) is still open.
+- [ ] **Port remaining `tools/` staging scripts to `anathema-setup`.** `crates/anathema-setup/src/gpt.rs` and `anathema-esp --gpt-out` now handle GPT disk image assembly (porting `tools/images/mkdisk*.sh`). Root/payload image staging (`mkroot.sh`, `patchroot*.sh`) is still open.
 - [x] **Hardware summary for `#hardware-support`.** Added `anathema-test hwinfo` to output a copy-pasteable Markdown summary of host CPU, board, memory, GPUs, storage, and USB controllers (`anathema-hwcheck` is for the ARM64 translator).
 - [x] **Unit tests for pure-Rust crates.** Added unit tests for `anathema-setup` (`stick.rs`, `gpt.rs`) and `anathema-test` (`hwinfo.rs`), complementing existing suites in `anathema-kc`, `anathema-media`, and `anathema-xlat`.

@@ -44,8 +44,8 @@ All files come from `\anathema\` on the EFI system partition.
 | `xkernel` | The macOS 27 x86-64 kernel (Mach-O). Required. |
 | `xargs.txt` | Boot arguments. If missing, the default is `-v serial=3 debug=0x14e cpus=1 kt_fixed_zones=200 kt_var_heaps=6`. |
 | `xkc.bin` | A block of kexts linked offline by `tools/kcbuild.py` or `anathema-kc`. Optional; its header and layout are described in a comment in `crates/anathema-xboot/src/main.rs`. |
-| `xcp.bin`, `xcp2.bin` | Small machine-code blobs for the commpage work (see below), built from `tools/commpage_stub.c` (via `tools/mkxcp.sh`) and `tools/commpage_enter.c`. |
-| `xcp3.bin` | Small machine-code blob built from `tools/loadkexts.c` that registers the sandbox stand-in policy and loads personality-less kexts right before `launchd` starts. |
+| `xcp.bin`, `xcp2.bin` | Small machine-code blobs for the commpage work (see below), built from `tools/xcp/commpage_stub.c` (via `tools/xcp/mkxcp.sh`) and `tools/xcp/commpage_enter.c`. |
+| `xcp3.bin` | Small machine-code blob built from `tools/xcp/loadkexts.c` that registers the sandbox stand-in policy and loads personality-less kexts right before `launchd` starts. |
 | `xpatch-amd`, `xpatch-spoof` | Flag files. Their contents are ignored; their presence forces the AMD CPU patches on non-AMD CPUs (`xpatch-tsc` is also checked, though TSC measurement runs unconditionally). |
 
 ### What happens, in order
@@ -71,7 +71,7 @@ The loader changes the kernel in memory instead of emulating the missing pieces.
 | Platform UUID | The kernel waits forever for the platform UUID, which on x86 is published only once the NVRAM driver registers. Until NVRAM has real runtime services, the loader marks that step done. |
 | Early VM stub & PV repair | The stock kernel runs its early memory reservations before `virtual_space_start/end` are set and hits PV/bounds issues on early maps. The stub asks `pmap_virtual_space()` for the real range first and repairs early PV tracking. |
 | Commpage (`xcp.bin`, `xcp2.bin`) | The x86-64 macOS 27 kernel has no code that creates the commpage maps or maps the commpage into exec'd user tasks. `xcp.bin` creates the maps and `xcp2.bin` hooks `vm_map_exec` and the fixed locator to map them. |
-| Kext starter & Sandbox stand-in (`xcp3.bin`) | Hooked at `load_init_program` right before `launchd` starts (`tools/loadkexts.c`). Calls `mac_policy_register` to register a `"Sandbox"` stand-in MAC policy whose syscall hook returns 0 (tables placed in the last 8 KB of the plist reserve at `SBX_VA`), registers a DSMOS page hook when `\anathema\xdsmos.bin` is present (key schedule 8 KB below `SBX_VA`; see `tools/m27/dsmos.py`), and calls `OSKext::loadKextWithIdentifier` for kexts without matching personalities (`tmpfs` and the filesystem compression types). |
+| Kext starter & Sandbox stand-in (`xcp3.bin`) | Hooked at `load_init_program` right before `launchd` starts (`tools/xcp/loadkexts.c`). Calls `mac_policy_register` to register a `"Sandbox"` stand-in MAC policy whose syscall hook returns 0 (tables placed in the last 8 KB of the plist reserve at `SBX_VA`), and calls `OSKext::loadKextWithIdentifier` for kexts without matching personalities (`tmpfs` and the filesystem compression types). |
 | Runtime skips & collection flags | Skips `commpage_update_mach_approximate_time`, `commpage_update_mach_continuous_time`, `arcade_ast`, `x86_64_protect_data_const`, `trust_cache_runtime_init`, and (when no `xkc.bin` is present) the boothash salt check; marks the standalone kernel header as part of a static collection. |
 | AMD CPU identification | The kernel refuses non-Intel CPUs and wants an Intel family and model. The loader skips the vendor check, adds a cache-line-size fallback (Intel's CPUID leaf 4 does not exist on AMD) and overwrites the decoded family, model, and stepping with Haswell values (family 6, model `0x3c`, stepping 3). |
 
@@ -81,22 +81,22 @@ Every patch is a `Patch { va, expect, replace, why }`. The loader writes `replac
 
 ## Building and running a Design B test disk
 
-The scripts in `tools/` (along with `anathema-esp` in `crates/anathema-setup`) build bootable disk/ESP images and run them in QEMU. A boot takes several minutes in the emulator.
+The scripts in `tools/` (along with `anathema-esp` in `crates/anathema-setup`) build bootable disk/ESP images and run them in QEMU. A boot takes several minutes in the emulator. Paths in the table are relative to `tools/`.
 
 | Script / tool | Role |
 | --- | --- |
-| `xrun.sh`, `xrun_usb.sh` | Build the loader, make a test disk, boot the Intel kernel in QEMU, then read the kernel's panic text. |
-| `xrun_esp.sh` | Boot a standalone FAT32 ESP image (such as one built by `anathema-esp`) as a USB stick in QEMU and print the debug buffer and serial log. |
+| `qemu/xrun.sh`, `qemu/xrun_usb.sh` | Build the loader, make a test disk, boot the Intel kernel in QEMU, then read the kernel's panic text. |
+| `qemu/xrun_esp.sh` | Boot a standalone FAT32 ESP image (such as one built by `anathema-esp`) as a USB stick in QEMU and print the debug buffer and serial log. |
 | `mkkc.sh`, `kcbuild.py`, `kc_parity.sh` | Link Intel kexts into one prelinked block (`xkc.bin`) without `kmutil`; `kc_parity.sh` verifies byte-for-byte parity between `kcbuild.py` and `anathema-kc`. |
-| `mkxcp.sh` | Compiles `tools/commpage_stub.c` into `crates/anathema-setup/assets/xcp.bin`. |
-| `mkdisk.sh`, `mkdisk3.sh`, `mkdisk4.sh` | Build a GPT disk image. `mkdisk3.sh` makes an ESP, a helper HFS+ root and an APFS container; `mkdisk4.sh` adds an `anathema-payload` HFS+ partition for GPU driver files (with the helper partition optional). |
-| `mkroot.sh` | Fills an HFS+ image from a tar of a root tree through a helper Linux VM. |
-| `patchroot.sh`, `patchroot2.sh` | Run as launchd daemons in the helper HFS+ root. `patchroot.sh` mounts and patches the APFS recovery volume; `patchroot2.sh` wires in the `pmset` stub, strips `_Conclave` keys, and installs `mountpayload.sh`/`payload.plist` and symlinks for the GPU payload. |
-| `finalize.sh`, `startws.sh` | `finalize.sh` packages the patched APFS volume and payload partition via `mkdisk4.sh`, test-boots it once, and copies the image; `startws.sh` kickstarts `WindowServer`. |
-| `rundisk.sh`, `rundisk2.sh`, `run_parallel.sh` | Boot a full disk image from an emulated USB stick. `rundisk2.sh` is parallel-safe (`SNAP=1` or `OVERLAY=1` QCOW2 COW overlay) and supports `ROOT`, `SAVEVM`/`LOADVM`, `STOP_ON_PANIC=1`, `UNTIL`, and macOS Homebrew edk2 firmware; `run_parallel.sh` fans out `rundisk2.sh` across `CPUS`/`REPEAT` with bounded `JOBS`. |
-| `mkfill.sh` | Installs a given file as `/sbin/launchd` in an image. |
-| `mkinit.py`, `mkinit_console.py`, `mkinit_commpage.py` | Build tiny static x86-64 Mach-O programs that print a line from user mode, usable as a stand-in `launchd` to check that user code runs at all. |
-| `udif.py`, `yaaextract.py`, `pbzxcat.py`, `ridiff_probe.py`, `kdk_*.py` | Helpers that unpack Apple's formats (UDIF disk images, YAA archives, pbzx streams, RIDIFF patches, KDK packages). |
+| `xcp/mkxcp.sh` | Compiles `tools/xcp/commpage_stub.c` into `crates/anathema-setup/assets/xcp.bin`. |
+| `images/mkdisk.sh`, `images/mkdisk3.sh`, `images/mkdisk4.sh` | Build a GPT disk image. `mkdisk3.sh` makes an ESP, a helper HFS+ root and an APFS container; `mkdisk4.sh` adds an `anathema-payload` HFS+ partition for GPU driver files (with the helper partition optional). |
+| `images/mkroot.sh` | Fills an HFS+ image from a tar of a root tree through a helper Linux VM. |
+| `images/patchroot.sh`, `images/patchroot2.sh` | Run as launchd daemons in the helper HFS+ root. `patchroot.sh` mounts and patches the APFS recovery volume; `patchroot2.sh` wires in the `pmset` stub, strips `_Conclave` keys, and installs `mountpayload.sh`/`payload.plist` and symlinks for the GPU payload. |
+| `images/finalize.sh`, `windowserver/startws.sh` | `finalize.sh` packages the patched APFS volume and payload partition via `mkdisk4.sh`, test-boots it once, and copies the image; `startws.sh` kickstarts `WindowServer`. |
+| `qemu/rundisk.sh`, `qemu/rundisk2.sh`, `qemu/run_parallel.sh` | Boot a full disk image from an emulated USB stick. `rundisk2.sh` is parallel-safe (`SNAP=1` or `OVERLAY=1` QCOW2 COW overlay) and supports `ROOT`, `SAVEVM`/`LOADVM`, `STOP_ON_PANIC=1`, `UNTIL`, and macOS Homebrew edk2 firmware; `run_parallel.sh` fans out `rundisk2.sh` across `CPUS`/`REPEAT` with bounded `JOBS`. |
+| `images/mkfill.sh` | Installs a given file as `/sbin/launchd` in an image. |
+| `init/mkinit.py`, `init/mkinit_console.py`, `init/mkinit_commpage.py` | Build tiny static x86-64 Mach-O programs that print a line from user mode, usable as a stand-in `launchd` to check that user code runs at all. |
+| `extract/udif.py`, `extract/yaaextract.py`, `extract/pbzxcat.py`, `extract/ridiff_probe.py`, `extract/kdk_*.py` | Helpers that unpack Apple's formats (UDIF disk images, YAA archives, pbzx streams, RIDIFF patches, KDK packages). |
 
 Do not commit Apple binaries or keys. The build tools fetch what they need.
 

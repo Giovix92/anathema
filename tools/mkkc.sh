@@ -11,6 +11,9 @@ python3 ~/xtools/kcbuild.py --kernel ~/anathema-work/x86k/kernel \
   --prefer-last com.apple.security.AppleImage4 \
   --strip com.apple.security.AppleImage4:AppleSecurityExtension \
   --strip com.apple.kext.CoreTrust:AppleSecurityExtension \
+  --drop-personality com.apple.iokit.IOUSBHostFamily:AppleUSBHostResourcesTypeC \
+  --drop-personality com.apple.iokit.IOUSBHostFamily:AppleUSBHostResourcesTypeCBPC \
+  --drop-personality com.apple.driver.AppleBusPowerController:AppleBusPowerController \
   --codeless com.apple.driver.AppleMobileFileIntegrity \
   --base 0xffffff8002000000 --out $HOME/anathema-work/xkc.bin $MKKC_OPTS \
   com.apple.driver.AppleACPIPlatform com.apple.kec.corecrypto com.apple.kec.AppleEncryptedArchive \

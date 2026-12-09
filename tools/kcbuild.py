@@ -153,6 +153,7 @@ def main():
     ap.add_argument("--base", required=True)
     ap.add_argument("--no-start", action="append", default=[], help="bundle ids whose kmod start/stop are zeroed")
     ap.add_argument("--strip", action="append", default=[], help="BUNDLE_ID:KEY removed from that bundle's plist record")
+    ap.add_argument("--drop-personality", action="append", default=[], help="BUNDLE_ID:NAME removed from that bundle's IOKitPersonalities")
     ap.add_argument("--set-true", action="append", default=[], help="BUNDLE_ID:KEY set to true in that bundle's plist record")
     ap.add_argument("--rename", action="append", default=[], help="OLD_ID=NEW_ID rename in the plist record only")
     ap.add_argument("--add-lib", action="append", default=[], help="BUNDLE_ID:LIB_ID:VERSION added to that record's OSBundleLibraries")
@@ -357,6 +358,12 @@ def main():
             sb, sk = st.split(":", 1)
             if sb == e["bid"]:
                 d.pop(sk, None)
+        for dp in a.drop_personality:
+            pb, pn = dp.split(":", 1)
+            if pb == e["bid"]:
+                for key in ("IOKitPersonalities", "IOKitPersonalities_x86_64"):
+                    if key in d:
+                        d[key] = {k: v for k, v in d[key].items() if k != pn}
         for al in a.add_lib:
             ab, al_id, al_ver = al.split(":", 2)
             if ab == e["bid"]:

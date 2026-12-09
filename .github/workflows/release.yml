@@ -1,0 +1,128 @@
+name: Release
+
+# a pushed v* tag builds everything and opens a draft release.
+# a manual run builds the same artifacts and creates no release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  uefi:
+    name: UEFI loaders
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+          targets: x86_64-unknown-uefi
+      - run: cargo build --release -p anathema-xboot --target x86_64-unknown-uefi
+      - run: cargo build --release -p anathema-boot --target x86_64-unknown-uefi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uefi
+          if-no-files-found: error
+          path: |
+            target/x86_64-unknown-uefi/release/anathema-xboot.efi
+            target/x86_64-unknown-uefi/release/anathema-boot.efi
+
+  host:
+    name: Host tools (${{ matrix.platform }})
+    needs: uefi
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, platform: linux-x86_64, exe: "" }
+          - { os: macos-latest, platform: macos-arm64, exe: "" }
+          - { os: windows-latest, platform: windows-x86_64, exe: ".exe" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+      - uses: actions/download-artifact@v4
+        with:
+          name: uefi
+          path: uefi
+      # the windows setup exe embeds the loader (crates/anathema-setup/build.rs). the build
+      # script runs from the crate folder, so the path has to be absolute.
+      - run: cargo build --release -p anathema-setup --bin anathema-setup --bin anathema-esp
+        env:
+          ANATHEMA_EFI: ${{ github.workspace }}/uefi/anathema-xboot.efi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: host-${{ matrix.platform }}
+          if-no-files-found: error
+          path: |
+            target/release/anathema-setup${{ matrix.exe }}
+            target/release/anathema-esp${{ matrix.exe }}
+
+  package:
+    name: Package
+    needs: [uefi, host]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: in
+      - name: archives and checksums
+        run: |
+          set -euo pipefail
+          version=${GITHUB_REF_NAME//\//-}
+          mkdir stage release
+          stage() { # platform, artifact, files...
+            local dir="stage/anathema-$version-$1" from="in/$2" f
+            shift 2
+            mkdir "$dir"
+            cp LICENSE "$dir/"
+            # artifacts drop the executable bit, so set it again
+            for f in "$@"; do install -m 755 "$from/$f" "$dir/$f"; done
+          }
+          stage uefi uefi anathema-xboot.efi anathema-boot.efi
+          stage linux-x86_64 host-linux-x86_64 anathema-esp
+          stage macos-arm64 host-macos-arm64 anathema-esp
+          stage windows-x86_64 host-windows-x86_64 anathema-setup.exe anathema-esp.exe
+          cd stage
+          for p in linux-x86_64 macos-arm64; do
+            tar -czf "../release/anathema-$version-$p.tar.gz" "anathema-$version-$p"
+          done
+          for p in uefi windows-x86_64; do
+            zip -qr "../release/anathema-$version-$p.zip" "anathema-$version-$p"
+          done
+          cd ../release
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          if-no-files-found: error
+          path: release/
+
+  release:
+    name: Draft release
+    needs: package
+    # the repository check keeps the tags mirrored to anathema-dev from releasing there
+    if: github.repository == 'summythq/anathema' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: release
+      - name: create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" \
+            --draft --verify-tag --title "$GITHUB_REF_NAME" --generate-notes

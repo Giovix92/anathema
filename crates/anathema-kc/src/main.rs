@@ -55,6 +55,7 @@ fn parse(args: &[String]) -> Result<(Config, PathBuf)> {
             "base" => base = Some(int0(&value)?),
             "no-start" => c.no_start.push(value),
             "strip" => c.strip.push(pair(&value, ':', "--strip")?),
+            "drop-personality" => c.drop_personality.push(pair(&value, ':', "--drop-personality")?),
             "set-true" => c.set_true.push(pair(&value, ':', "--set-true")?),
             "rename" => c.rename.push(pair(&value, '=', "--rename")?),
             "add-lib" => {

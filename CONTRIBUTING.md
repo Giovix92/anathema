@@ -42,5 +42,8 @@ cargo build --release -p anathema-xboot --target x86_64-unknown-uefi
 - **ARM64 translation research track (not used by the native path):**
   - `anathema-boot`, `anathema-rt`, `anathema-xlat`, `anathema-hwcheck`.
 
+## Releases
+Pushing a `v*` tag builds the loaders and host tools and opens a draft GitHub release, which a person checks and publishes. Running the Release workflow by hand only builds the artifacts.
+
 ## Licensing
 Anathema is open source (see LICENSE). Some pieces we build on, such as the NullMoth NVIDIA driver, have their own licenses and stay separate add-ons with credit.

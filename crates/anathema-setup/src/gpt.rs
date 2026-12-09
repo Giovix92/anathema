@@ -1,4 +1,4 @@
-//! Pure-Rust GPT disk image builder (ports `tools/mkdisk*.sh` without `sgdisk`/`dd`).
+//! Pure-Rust GPT disk image builder (ports `tools/images/mkdisk*.sh` without `sgdisk`/`dd`).
 
 use std::fs::File;
 use std::io::{self, Seek, SeekFrom, Write};

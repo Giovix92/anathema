@@ -48,6 +48,12 @@ const PREFER_LAST: [&str; 7] = [
     "com.apple.security.AppleImage4",
 ];
 
+const DROP_PERSONALITY: [(&str, &str); 3] = [
+    ("com.apple.iokit.IOUSBHostFamily", "AppleUSBHostResourcesTypeC"),
+    ("com.apple.iokit.IOUSBHostFamily", "AppleUSBHostResourcesTypeCBPC"),
+    ("com.apple.driver.AppleBusPowerController", "AppleBusPowerController"),
+];
+
 /// The tools/mkkc.sh link: Tahoe kexts first, the 27 KDK preferred for the kexts that must
 /// match the 27 kernel.
 pub fn kc_config(tahoe_ext: &Path, k27_ext: &Path, kernel: &Path) -> Config {
@@ -64,6 +70,9 @@ pub fn kc_config(tahoe_ext: &Path, k27_ext: &Path, kernel: &Path) -> Config {
             (s("com.apple.security.AppleImage4"), s("AppleSecurityExtension")),
             (s("com.apple.kext.CoreTrust"), s("AppleSecurityExtension")),
         ],
+        // these wait without a timeout for an Apple SMC whenever ACPI has an embedded controller (PNP0C09), which
+        // every laptop has and no PC has an SMC for: USB never starts. the plain AppleUSBHostResources takes over.
+        drop_personality: DROP_PERSONALITY.iter().map(|(b, p)| (s(b), s(p))).collect(),
         codeless: vec![s("com.apple.driver.AppleMobileFileIntegrity")],
         ..Default::default()
     }
@@ -78,6 +87,7 @@ pub fn stamp_inputs() -> String {
     }
     text.push_str(&format!("kernel {KERNEL_SHA256}\n"));
     text.push_str(&format!("{:?}\n", kc_config(Path::new("tahoe"), Path::new("k27"), Path::new("kernel"))));
+    text.push_str(&format!("apfs {APFS_PATCHES:?}\n"));
     text.push_str(&format!("linker-source {}\n", env!("ANATHEMA_LINKER_SOURCE")));
     text.push_str(env!("CARGO_PKG_VERSION"));
     text
@@ -208,6 +218,7 @@ pub fn prepare_with(
     }
     progress(0.85, "Linking the kext collection");
     let ext = |root: &Path| root.join("System").join("Library").join("Extensions");
+    log(apfs_no_aks_wait(&ext(&tahoe))?);
     let linked = link(&kc_config(&ext(&tahoe), &ext(&k27), &kernel_path)).map_err(|e| format!("linking the kexts: {e:#}"))?;
     for line in &linked.report.lines {
         log(line.clone());
@@ -223,6 +234,61 @@ pub fn prepare_with(
     log(format!("Kernel files ready: xkernel {} bytes, xkc.bin {} bytes", xkernel.len(), linked.xkc.len()));
     progress(1.0, "Kernel files ready");
     Ok(KernelFiles { xkernel, xkc: linked.xkc })
+}
+
+/// A byte patch at `symbol + at` in a kext's x86_64 executable, applied only where the bytes are
+/// `expect` (or already `replace`).
+#[derive(Debug)]
+pub struct KextPatch {
+    pub symbol: &'static str,
+    pub at: u64,
+    pub expect: &'static [u8],
+    pub replace: &'static [u8],
+}
+
+/// The Tahoe KDK's apfs.kext. `AKS_service` asks the platform expert for AppleKeyStore's
+/// "AKSFileVaultServices" / "AKSFileSystemKeyServices" with waitForFunction set, which waits for
+/// a resource of that name. AppleKeyStore is not in the collection, so the first mount that needs
+/// a volume key (an encrypted volume, such as a FileVault Data volume on an internal disk) blocks
+/// mount_apfs forever; diskarbitrationd and authd queue behind it and the recovery UI never
+/// appears. Without the wait the call answers unsupported and `AKS_service` returns NULL, as it
+/// already does when there is no platform expert. Encrypted volumes then stay locked and
+/// unmounted; nothing is decrypted or unlocked without a key.
+pub const APFS_PATCHES: [KextPatch; 1] = [KextPatch {
+    symbol: "__ZL11AKS_servicePKc",
+    at: 0xbd,
+    // mov edx, 1 (waitForFunction)
+    expect: &[0xba, 0x01, 0x00, 0x00, 0x00],
+    replace: &[0xba, 0x00, 0x00, 0x00, 0x00],
+}];
+
+/// The x86_64 slice of `data` (fat or thin) with `patches` applied. Errors name the first patch
+/// whose symbol is missing or whose bytes are neither `expect` nor `replace`.
+pub fn patch_kext(data: &[u8], patches: &[KextPatch]) -> Result<Vec<u8>, String> {
+    let slice = x86_64_slice(data).ok_or("no x86_64 slice")?;
+    let m = Macho::parse(slice).map_err(|e| format!("{e:#}"))?;
+    let mut out = m.data.clone();
+    for p in patches {
+        let va = m.find_sym(p.symbol).map_err(|e| format!("{e:#}"))?.ok_or(format!("{} not found", p.symbol))? + p.at;
+        let seg = m.segs.iter().find(|s| s.vm <= va && va < s.vm + s.fs).ok_or(format!("{} is not in the file", p.symbol))?;
+        let off = (seg.fo + va - seg.vm) as usize;
+        let have = out.get(off..off + p.expect.len()).ok_or(format!("{} runs past the end", p.symbol))?;
+        if have != p.expect && have != p.replace {
+            return Err(format!("{}+{:#x}: bytes differ from the pinned kext", p.symbol, p.at));
+        }
+        out[off..off + p.replace.len()].copy_from_slice(p.replace);
+    }
+    Ok(out)
+}
+
+/// Applies `APFS_PATCHES` to apfs.kext under an unpacked KDK's Extensions folder, leaving the
+/// executable thin. Returns a log line.
+pub fn apfs_no_aks_wait(extensions: &Path) -> Result<String, String> {
+    let exe = extensions.join("apfs.kext").join("Contents").join("MacOS").join("apfs");
+    let data = std::fs::read(&exe).map_err(|e| format!("cannot read {}: {e}", exe.display()))?;
+    let out = patch_kext(&data, &APFS_PATCHES).map_err(|e| format!("{}: {e}", exe.display()))?;
+    std::fs::write(&exe, out).map_err(|e| format!("cannot write {}: {e}", exe.display()))?;
+    Ok(format!("apfs: {} ({} patches)", exe.display(), APFS_PATCHES.len()))
 }
 
 /// `prepare_with` downloading from the pinned dortania releases.

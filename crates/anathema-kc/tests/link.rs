@@ -184,18 +184,31 @@ fn header_layout() {
 fn prelink_keys_and_codeless_and_strip_edit_plist() {
     let dir = temp_dir("plist");
     let ext = dir.join("ext");
-    bundle(&ext, "A", "com.test.a", Some(&build_kext(&spec_a())), &[], "<key>Drop</key><string>x</string><key>IOKitPersonalities</key><dict/>");
+    bundle(
+        &ext,
+        "A",
+        "com.test.a",
+        Some(&build_kext(&spec_a())),
+        &[],
+        "<key>Drop</key><string>x</string><key>IOKitPersonalities</key><dict><key>Keep</key><dict/><key>Gone</key><dict/></dict>\
+         <key>IOKitPersonalities_x86_64</key><dict><key>Gone</key><dict/></dict>",
+    );
     bundle(&ext, "C", "com.test.c", Some(&build_kext(&spec_a())), &[], "<key>IOKitPersonalities</key><dict/>");
     bundle(&ext, "R", "com.test.r", None, &[], "<key>OSKernelResource</key><true/>");
     let mut c = cfg(&dir, vec![ext], &["com.test.a", "com.test.c"]);
     c.codeless = vec!["com.test.c".into()];
     c.strip = vec![("com.test.a".into(), "Drop".into())];
+    c.drop_personality = vec![("com.test.a".into(), "Gone".into())];
     c.set_true = vec![("com.test.a".into(), "OSBundleRequired".into())];
     let out = link(&c).unwrap();
     let all = infos(&out.xkc);
     assert_eq!(all.len(), 3, "roots plus the kernel resource");
     let a = info_for(&all, "com.test.a");
     assert!(a.get("Drop").is_none());
+    for key in ["IOKitPersonalities", "IOKitPersonalities_x86_64"] {
+        assert!(a.get(key).expect(key).get("Gone").is_none(), "{key}");
+    }
+    assert!(a.get("IOKitPersonalities").unwrap().get("Keep").is_some());
     assert_eq!(a.get("OSBundleRequired").and_then(Value::as_bool), Some(true));
     assert_eq!(a.get("_PrelinkBundlePath").and_then(Value::as_str), Some("/System/Library/Extensions/A.kext"));
     assert_eq!(a.get("_PrelinkExecutableRelativePath").and_then(Value::as_str), Some("Contents/MacOS/A"));

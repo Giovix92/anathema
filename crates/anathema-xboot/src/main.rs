@@ -489,7 +489,7 @@ mod uefi_app {
 
     // starts kexts that have no matching personality (tmpfs, the fs compression types) by calling the kernel's own
     // OSKext::loadKextWithIdentifier right before launchd starts. code lives in the spare part of the kext block.
-    // with xdsmos.bin on the ESP the stub also registers the kernel's DSMOS page hook (see tools/loadkexts.c). the key
+    // with xdsmos.bin on the ESP the stub also registers the kernel's DSMOS page hook (see tools/xcp/loadkexts.c). the key
     // schedule goes in the unused reserve just below the sandbox tables, if the prelink plist ends before it.
     unsafe fn install_loadkexts(blob: &[u8], dsmos: &[u8]) {
         let mut dsmos_va = 0;

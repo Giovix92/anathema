@@ -36,6 +36,8 @@ pub struct Config {
     pub no_start: Vec<String>,
     /// (bundle id, key)
     pub strip: Vec<(String, String)>,
+    /// (bundle id, personality name) removed from IOKitPersonalities and IOKitPersonalities_x86_64
+    pub drop_personality: Vec<(String, String)>,
     /// (bundle id, key)
     pub set_true: Vec<(String, String)>,
     /// (old id, new id)
@@ -472,6 +474,15 @@ pub fn link(cfg: &Config) -> Result<Output> {
         for (sb, sk) in &cfg.strip {
             if *sb == e.bid {
                 dict_remove(d, sk);
+            }
+        }
+        for (pb, pn) in &cfg.drop_personality {
+            if *pb == e.bid {
+                for key in ["IOKitPersonalities", "IOKitPersonalities_x86_64"] {
+                    if let Some((_, v)) = d.iter_mut().find(|(k, _)| k == key) {
+                        dict_remove(dict_mut(v).with_context(|| format!("{key} in {}", e.bid))?, pn);
+                    }
+                }
             }
         }
         for (ab, lib, ver) in &cfg.add_lib {

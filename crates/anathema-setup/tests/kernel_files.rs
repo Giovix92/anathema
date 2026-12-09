@@ -111,7 +111,7 @@ fn esp_files_paths() {
 #[test]
 fn stubs_fit_the_loader() {
     use anathema_setup::{XCP, XCP2, XCP3};
-    // tools/mkxcp.sh builds with -Os, the same 496 bytes the commpage_stub.c build gives
+    // tools/xcp/mkxcp.sh builds with -Os, the same 496 bytes the commpage_stub.c build gives
     assert_eq!(XCP.len(), 0x1f0);
     assert!((0x40..=0x3c0).contains(&XCP2.len()), "xcp2.bin is {:#x} bytes", XCP2.len());
     assert!((0x40..=0x700).contains(&XCP3.len()), "xcp3.bin is {:#x} bytes", XCP3.len());
@@ -173,6 +173,13 @@ fn kc_config_matches_mkkc() {
             ("com.apple.kext.CoreTrust".to_string(), "AppleSecurityExtension".to_string()),
         ]
     );
+    let drop: Vec<(String, String)> = include_str!("../../../tools/mkkc.sh")
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("--drop-personality "))
+        .map(|v| v.trim_end_matches('\\').trim().split_once(':').map(|(b, p)| (b.to_string(), p.to_string())).unwrap())
+        .collect();
+    assert_eq!(c.drop_personality, drop);
+    assert_eq!(c.drop_personality.len(), 3);
     assert_eq!(c.codeless, ["com.apple.driver.AppleMobileFileIntegrity"]);
     assert!(c.no_start.is_empty() && c.set_true.is_empty() && c.rename.is_empty() && c.add_lib.is_empty() && c.overrides.is_empty());
 }
@@ -269,4 +276,80 @@ mod review_fixes {
             assert!(err.contains("changed"), "{err}");
         }
     }
+}
+
+/// A fat file whose only slice is a thin x86_64 kext image with one __TEXT segment and a symbol
+/// for each patch, placed so the patch lands at file offset 0x200 + 0x100 * i, holding `bytes(i)`.
+fn fake_kext(patches: &[kernel_files::KextPatch], bytes: impl Fn(usize) -> Vec<u8>) -> Vec<u8> {
+    let mut m = vec![0u8; 0x1000];
+    let w32 = |m: &mut Vec<u8>, o: usize, v: u32| m[o..o + 4].copy_from_slice(&v.to_le_bytes());
+    let w64 = |m: &mut Vec<u8>, o: usize, v: u64| m[o..o + 8].copy_from_slice(&v.to_le_bytes());
+    for (o, v) in [(0, 0xfeed_facf), (4, 0x0100_0007), (8, 3), (12, 0xb), (16, 2), (20, 72 + 24)] {
+        w32(&mut m, o, v);
+    }
+    w32(&mut m, 32, 0x19);
+    w32(&mut m, 36, 72);
+    m[40..46].copy_from_slice(b"__TEXT");
+    w64(&mut m, 64, 0x1000);
+    w64(&mut m, 80, 0x1000);
+    let (symoff, stroff) = (0x800usize, 0x900usize);
+    let mut strs = vec![0u8];
+    for (i, p) in patches.iter().enumerate() {
+        let at = 0x200 + 0x100 * i;
+        let b = bytes(i);
+        m[at..at + b.len()].copy_from_slice(&b);
+        let e = symoff + 16 * i;
+        w32(&mut m, e, strs.len() as u32);
+        m[e + 4] = 0x0f;
+        m[e + 5] = 1;
+        w64(&mut m, e + 8, at as u64 - p.at);
+        strs.extend_from_slice(p.symbol.as_bytes());
+        strs.push(0);
+    }
+    m[stroff..stroff + strs.len()].copy_from_slice(&strs);
+    for (o, v) in [(0, 2), (4, 24), (8, symoff as u32), (12, patches.len() as u32), (16, stroff as u32), (20, strs.len() as u32)] {
+        w32(&mut m, 32 + 72 + o, v);
+    }
+    let mut fat = vec![0u8; 0x1000];
+    for (o, v) in [(0, 0xcafe_babe), (4, 1), (8, 0x0100_0007), (12, 3), (16, 0x1000), (20, 0x1000), (24, 12)] {
+        fat[o..o + 4].copy_from_slice(&u32::to_be_bytes(v));
+    }
+    fat.extend_from_slice(&m);
+    fat
+}
+
+#[test]
+fn patch_kext_applies_once_and_thins_the_file() {
+    let ps = &kernel_files::APFS_PATCHES;
+    let fat = fake_kext(ps, |i| ps[i].expect.to_vec());
+    let out = kernel_files::patch_kext(&fat, ps).unwrap();
+    assert_eq!(out.len(), 0x1000, "only the x86_64 slice is kept");
+    assert_eq!(&out[0x200..0x205], ps[0].replace);
+    let thin = fat[0x1000..].to_vec();
+    assert_eq!((0..thin.len()).filter(|&i| thin[i] != out[i]).count(), 1, "only the wait flag changes");
+    assert_eq!(kernel_files::patch_kext(&out, ps).unwrap(), out, "a patched kext is left as it is");
+}
+
+#[test]
+fn patch_kext_refuses_other_bytes() {
+    let ps = &kernel_files::APFS_PATCHES;
+    let err = kernel_files::patch_kext(&fake_kext(ps, |_| vec![0x90; 5]), ps).unwrap_err();
+    assert!(err.contains("AKS_service") && err.contains("differ"), "{err}");
+    let err = kernel_files::patch_kext(&fake_kext(&[], |_| vec![]), ps).unwrap_err();
+    assert!(err.contains("not found"), "{err}");
+}
+
+#[test]
+fn apfs_patch_only_clears_the_wait_flag() {
+    let ext = temp("apfs-aks");
+    let ps = &kernel_files::APFS_PATCHES;
+    assert_eq!((ps[0].expect, ps[0].replace), (&[0xba, 1, 0, 0, 0][..], &[0xba, 0, 0, 0, 0][..]));
+    let exe = ext.join("apfs.kext/Contents/MacOS/apfs");
+    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    std::fs::write(&exe, fake_kext(ps, |i| ps[i].expect.to_vec())).unwrap();
+    let line = kernel_files::apfs_no_aks_wait(&ext).unwrap();
+    assert!(line.contains("1 patches"), "{line}");
+    assert_eq!(&std::fs::read(&exe).unwrap()[0x200..0x205], ps[0].replace);
+    assert!(kernel_files::apfs_no_aks_wait(&temp("apfs-aks-empty")).is_err(), "a missing kext is an error");
+    assert!(kernel_files::stamp_inputs().contains("AKS_service"));
 }

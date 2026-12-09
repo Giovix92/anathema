@@ -66,7 +66,7 @@ cargo build --release -p anathema-xboot --target x86_64-unknown-uefi
 cargo test --workspace --exclude anathema-boot
 ```
 
-`tools/xrun_esp.sh` boots a stick image in QEMU on macOS or Linux.
+`tools/qemu/xrun_esp.sh` boots a stick image in QEMU on macOS or Linux.
 
 ## Hardware
 
