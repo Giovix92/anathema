@@ -173,10 +173,47 @@ ds -create $U PrimaryGroupID 20
 ds -create $U UserShell /bin/zsh
 ds -create $U RealName anathema
 ds -create $U NFSHomeDirectory /Users/anathema
-ds -passwd $U anathema
 ds -append /Local/Target/Groups/admin GroupMembership anathema
-/bin/mkdir -p "$V/Users/anathema"
-/usr/sbin/chown 501:20 "$V/Users/anathema"
+# dscl cannot hash a password on an offline node (-passwd fails with eDSOperationFailed and leaves no hash,
+# so every login fails with ODErrorCredentialsMethodNotSupported). The record gets a precomputed
+# SALTED-SHA512-PBKDF2 hash of "anathema" instead.
+SH=/tmp/anathema-shadowhash.plist
+/bin/cat > "$SH" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>SALTED-SHA512-PBKDF2</key>
+	<dict>
+		<key>entropy</key>
+		<data>
+		LERcoJi1CPJQDaNh7/K3oI7dVqbX5c4UZo4u3f0C3RTBQ9wt1Ddh3wTwN3y4
+		2FSH5uE0quS5BYo/ILtA9FeF4r7uVvUpkWuhJgCVKiEHI61PPhzj6J39T6BN
+		aDIS5vYw5dQlIIhLkNYrHilN041gBIB3Or8Doe43SmJ1cmec0vw=
+		</data>
+		<key>iterations</key>
+		<integer>40000</integer>
+		<key>salt</key>
+		<data>
+		eDCK1rhD8F8C9+qJPSL5cLZpXV7WfN1NzOALCtIQWJA=
+		</data>
+	</dict>
+</dict>
+</plist>
+PLIST
+P="$NODE/users/anathema.plist"
+/usr/bin/plutil -convert binary1 "$SH" >> "$LOG" 2>&1 &&
+	/usr/libexec/PlistBuddy -c 'Add :ShadowHashData array' -c "Import :ShadowHashData:0 $SH" "$P" >> "$LOG" 2>&1 &&
+	/usr/libexec/PlistBuddy -c 'Add :authentication_authority array' -c 'Add :authentication_authority:0 string ;ShadowHash;HASHLIST:<SALTED-SHA512-PBKDF2>' "$P" >> "$LOG" 2>&1 ||
+	say "WARNING: could not set the password; the login window will refuse it"
+/bin/mkdir -p "$V/Users/anathema/Library/Preferences"
+# loginwindow runs UserAccountUpdater (account migration after an OS update) when these stamps in the user's
+# "loginwindow" preferences are older than the system. With none it waits on the updater forever and Dock and
+# Finder never start. 26.7.3 is (26<<24)|(7<<16)|(3<<8); 25G342 is (25<<21)|(6<<16)|(342<<5).
+/usr/libexec/PlistBuddy -c 'Add :SystemVersionStampAsNumber integer 436667136' -c 'Add :SystemVersionStampAsString string 26.7.3' \
+	-c 'Add :BuildVersionStampAsNumber integer 52832960' -c 'Add :BuildVersionStampAsString string 25G342' \
+	"$V/Users/anathema/Library/Preferences/loginwindow.plist" >> "$LOG" 2>&1
+/usr/sbin/chown -R 501:20 "$V/Users/anathema"
 /usr/bin/defaults write "$V/Library/Preferences/com.apple.loginwindow" autoLoginUser anathema >> "$LOG" 2>&1
 /usr/bin/printf '\034\347\063\127\272\331\260\213\243\271\037\175' > "$V/private/etc/kcpassword"
 /bin/chmod 600 "$V/private/etc/kcpassword"

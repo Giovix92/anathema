@@ -318,6 +318,12 @@ pub const AMFI_STANDIN_PATCHES: &[Patch] = &[
         replace: &[0x90, 0x90],
         why: "unprotect_dsmos_segment: map DSMOS-protected segments (loginwindow, SystemUIServer, mds) without the platform binary flag on the code signature. amfi sets that flag from the trust cache and there is neither here, so those execs failed with LOAD_FAILURE before a page was decrypted. a signature is still required",
     },
+    Patch {
+        va: 0xffffff80007daa02,
+        expect: &[0x0f, 0x84, 0xaa, 0x01, 0x00, 0x00],
+        replace: &[0x90, 0xe9, 0xaa, 0x01, 0x00, 0x00],
+        why: "posix_spawn: skip the 27 kernel's check of spawnattr offset 0xac against 0x1f01. the 26 libsystem keeps psa_crash_count there, so once launchd relaunches a crashed agent for the second time (count 2) every spawn of it failed with EINVAL (xpcproxy exit 78: Dock, WallpaperAgent). nothing else in posix_spawn reads that offset",
+    },
 ];
 
 // always applied: StartIOKitMatching() ends with getRegistryRoot()->adjustBusy(1), a busy count the kernel

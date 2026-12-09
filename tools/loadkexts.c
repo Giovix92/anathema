@@ -8,6 +8,8 @@ typedef unsigned long u64;
 #define SYSCTL_HANDLE_STRING 0xffffff8000810370ul
 #define SYSCTL_SECURITY_MAC_CHILDREN 0xffffff8001184f78ul
 #define DSMOS_PAGE_TRANSFORM_HOOK 0xffffff8000297fe0ul
+#define COPYIN 0xffffff80003f32c0ul
+#define COPYOUT 0xffffff80003f3470ul
 /* the loader writes the va of the Blowfish key schedule here (18 P words, then 4 x 256 S words), or 0 */
 #define DSMOSTAB 0x6a09e667f3bcc908ul
 
@@ -41,6 +43,26 @@ static int sbx_syscall(void *p, int call, void *arg)
 	return call == 4 ? 22 : 0;
 }
 
+/* libxpc asks AMFI (call 0x66) whether a peer's audit token satisfies a lightweight code requirement, and aborts
+   when the call fails without filling in a result code (Dock does this at startup). there is no AMFI here, so the
+   stand-in answers every such query with "matches". the other AMFI calls keep failing with ENOPOLICY as before. */
+static const char an[] __attribute__((section(".text"))) = "AMFI";
+static const char afn[] __attribute__((section(".text"))) = "AMFI stand-in";
+
+static int amfi_syscall(void *p, int call, u64 arg)
+{
+	(void)p;
+	if (call != 0x66)
+		return 103;
+	u64 a[8];
+	if (((int (*)(u64, void *, unsigned long))COPYIN)(arg, a, sizeof(a)))
+		return 14;
+	if ((u32)a[7] < 8)
+		return 22;
+	u64 res = 0;
+	return ((int (*)(const void *, u64, unsigned long))COPYOUT)(&res, a[6], 8);
+}
+
 static void register_sandbox(void)
 {
 	/* volatile: keeps the compiler from folding SBXBASE + offset into new constants the loader cannot relocate */
@@ -59,6 +81,12 @@ static void register_sandbox(void)
 	*(const char **)(q + 0x8) = qfn;
 	*(void **)(q + 0x20) = ops;
 	((reg_t)MAC_POLICY_REGISTER)(q, q + 0x50, 0);
+	unsigned char *am = conf + 0xc00, *amops = am + 0x60;
+	*(const char **)(am + 0x0) = an;
+	*(const char **)(am + 0x8) = afn;
+	*(void **)(am + 0x20) = amops;
+	*(void **)(amops + 0x3a8) = (void *)amfi_syscall;
+	((reg_t)MAC_POLICY_REGISTER)(am, am + 0x50, 0);
 	/* sysctl node security.mac.sandbox and the string leaf sentinel (struct sysctl_oid, 0x50 bytes each) */
 	unsigned char *node = conf + 0xb00, *leaf = conf + 0xb60, *kids = conf + 0xbc0;
 	char *val = (char *)(conf + 0xbd0);
