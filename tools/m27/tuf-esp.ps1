@@ -3,6 +3,7 @@
 #            service-plane dump (io=0x1000 in xargs.txt), so the next boot saves the whole kernel log
 #   -Normal  back to the normal boot args, no xstop
 #   -Loader  copy the loader from D:\anathema-cache\xcp-m27\BOOTX64.EFI to \EFI\BOOT\BOOTX64.EFI
+#            (-LoaderFile F takes D:\anathema-cache\F instead, e.g. tahoe\esp\BOOTX64.EFI)
 #   -Timed N warm reset N seconds after the kernel starts (\anathema\xstop T token, report mode), so a run that
 #            hangs without panicking still leaves its kernel log for -Get; -Timed 0 removes it
 #   -ArgsFile F  copy D:\anathema-cache\F to \anathema\xargs.txt (another set of boot args)
@@ -12,12 +13,13 @@
 #   -BoardId ID [-Model M]  write "ID M" to \anathema\xboardid: a supported Mac's board-id and model, which the
 #            loader puts on the device tree root and into a copy of the SMBIOS tables, for the macOS installer's
 #            compatibility check (e.g. -BoardId Mac-E1008331FDC96864 -Model MacBookPro16,1); -BoardId off removes it
-#   -Put F   copy D:\anathema-cache\F into \anathema (e.g. -Put dump.sh, the Recovery diagnostics script)
+#   -Put F[,F2,...]  copy D:\anathema-cache\F (and F2, ...) into \anathema, e.g. -Put dump.sh (the Recovery
+#            diagnostics script) or -Put tahoe\esp\xcp3.bin,tahoe\esp\xdsmos.bin (what a Tahoe install needs)
 #   -Get     copy report.txt, kernel-prev.log, boot.log and the Recovery Terminal dumps (dmesg.txt, ioreg.txt, hid.txt) to D:\anathema-cache\tuf-report\<time>
 # Usage: powershell -ExecutionPolicy Bypass -File D:\anathema-cache\tuf-esp.ps1 -Get
 # It needs administrator rights. Started from a normal PowerShell it asks for them (UAC), waits for the elevated
 # copy and prints its output; that output is also kept in D:\anathema-cache\tuf-esp-last.log.
-param([switch]$Diag, [switch]$Normal, [switch]$Get, [switch]$Loader, [int]$Timed = -1, [string]$ArgsFile = '', [string]$Kc = '', [ValidateSet('', 'off', 'on')][string]$Fixes = '', [string]$BoardId = '', [string]$Model = '', [string]$Put = '')
+param([switch]$Diag, [switch]$Normal, [switch]$Get, [switch]$Loader, [int]$Timed = -1, [string]$ArgsFile = '', [string]$Kc = '', [ValidateSet('', 'off', 'on')][string]$Fixes = '', [string]$BoardId = '', [string]$Model = '', [string]$Put = '', [string]$LoaderFile = 'xcp-m27\BOOTX64.EFI')
 $ErrorActionPreference = 'Stop'
 $cache = 'D:\anathema-cache'
 $log = "$cache\tuf-esp-last.log"
@@ -71,7 +73,7 @@ $body = {
             'diag mode on: xstop + io=0x1000'
         }
         if ($Loader) {
-            $src = "$cache\xcp-m27\BOOTX64.EFI"; $dst = "${letter}:\EFI\BOOT\BOOTX64.EFI"
+            $src = Join-Path $cache $LoaderFile; $dst = "${letter}:\EFI\BOOT\BOOTX64.EFI"
             Copy-Item $src $dst -Force
             if ((Get-FileHash $src).Hash -ne (Get-FileHash $dst).Hash) { throw 'the loader on the stick does not match the new one' }
             "loader updated ($((Get-Item $dst).Length) bytes, sha256 $((Get-FileHash $dst).Hash.Substring(0, 16).ToLower()))"
@@ -98,11 +100,11 @@ $body = {
             foreach ($f in 'xnousbhandoff', 'xkeepiommu') { if (Test-Path "$a\$f") { Remove-Item "$a\$f" } }
             'xhci handoff and iommu shutdown on'
         }
-        if ($Put) {
-            $src = Join-Path $cache $Put; $dst = Join-Path $a (Split-Path $Put -Leaf)
+        foreach ($one in @($Put -split ',' | Where-Object { $_ })) {
+            $src = Join-Path $cache $one; $dst = Join-Path $a (Split-Path $one -Leaf)
             Copy-Item $src $dst -Force
-            if ((Get-FileHash $src).Hash -ne (Get-FileHash $dst).Hash) { throw "$Put on the stick does not match" }
-            "put $Put ($((Get-Item $dst).Length) bytes)"
+            if ((Get-FileHash $src).Hash -ne (Get-FileHash $dst).Hash) { throw "$one on the stick does not match" }
+            "put $one ($((Get-Item $dst).Length) bytes)"
         }
         if ($BoardId -eq 'off') {
             if (Test-Path "$a\xboardid") { Remove-Item "$a\xboardid" }
