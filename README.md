@@ -50,7 +50,8 @@ Tahoe 26.7.3 laid onto an APFS disk by `tools/m27/tahoe-install.sh` (no Apple in
 | USB keyboard and tablet; typing into Safari and System Settings | ✅ |
 | Safari, System Settings, Finder windows | ✅ |
 | Widgets and other app extensions | ✅ mostly (a few still crash) |
-| Wallpaper, Spotlight | ❌ (QEMU has no Metal device, the likely cause) |
+| Wallpaper | ✅ static picture (the default aerial video needs a GPU) |
+| Spotlight | ❌ (QEMU has no Metal device, the likely cause) |
 | `cryptexd` | ❌ (needs a Preboot volume) |
 
 To get there, the loader's stand-ins now answer more of what macOS asks:
@@ -63,7 +64,7 @@ To get there, the loader's stand-ins now answer more of what macOS asks:
 
 ### Next
 
-1. The remaining extension crashes and a Preboot volume for `cryptexd` (wallpaper and Spotlight wait for a GPU with Metal, so for real hardware).
+1. The remaining extension crashes and a Preboot volume for `cryptexd` (Spotlight and the aerial wallpapers wait for a GPU with Metal, so for real hardware).
 2. Install and boot the same Tahoe on the TUF (`tools/m27/tahoe-stage.ps1`, then `tahoe-install.sh` from Recovery).
 3. Graphics acceleration (see below), then audio, battery and sleep.
 
