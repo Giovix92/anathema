@@ -38,10 +38,20 @@ static const char fmt_n[] __attribute__((section(".text"))) = "N";
 static const char fmt_a[] __attribute__((section(".text"))) = "A";
 static const char sentinel[] __attribute__((section(".text"))) = "anathema-sandbox-sentinel-0001";
 
-static int sbx_syscall(void *p, int call, void *arg)
+/* call 5 issues a sandbox extension: the kernel writes the token into the caller's buffer (args + 0x20). secinitd
+   hands such a token to every app-sandboxed agent, and libsecinit aborts on an empty one. nothing is enforced here,
+   so any token will do; consuming it (call 6) already succeeds. */
+static const char tok[] __attribute__((section(".text"))) = "0;00;anathema";
+
+static int sbx_syscall(void *p, int call, u64 arg)
 {
 	(void)p;
-	(void)arg;
+	if (call == 5) {
+		u64 a[7];
+		if (((int (*)(u64, void *, unsigned long))COPYIN)(arg, a, sizeof(a)))
+			return 14;
+		return ((int (*)(const void *, u64, unsigned long))COPYOUT)(tok, a[4], sizeof(tok));
+	}
 	return call == 4 ? 22 : 0;
 }
 
