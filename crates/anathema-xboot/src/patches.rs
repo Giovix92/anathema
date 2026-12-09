@@ -740,16 +740,16 @@ pub fn patch_jmp_rel32(
 /// is gone, so they must not allocate.
 #[derive(Clone, Copy)]
 pub struct Blob {
-    buf: [u8; 0x800],
+    buf: [u8; 0x1000],
     len: usize,
 }
 
 impl Blob {
     fn copy_of(src: &[u8]) -> Option<Self> {
-        if src.len() > 0x800 {
+        if src.len() > 0x1000 {
             return None;
         }
-        let mut buf = [0u8; 0x800];
+        let mut buf = [0u8; 0x1000];
         buf[..src.len()].copy_from_slice(src);
         Some(Blob { buf, len: src.len() })
     }
@@ -789,7 +789,7 @@ pub fn prepare_commpage_enter_blob(blob: &[u8], cp_store_va: u64) -> Option<Blob
 /// Relocates the `xcp3.bin` placeholders: the sandbox tables at `sbx_va`, and the DSMOS key schedule at `dsmos_va`
 /// (0 when the ESP has no `xdsmos.bin`, so the stub registers no page hook).
 pub fn prepare_loadkexts_blob(blob: &[u8], cp_store_va: u64, sbx_va: u64, dsmos_va: u64) -> Option<Blob> {
-    if cp_store_va == 0 || blob.len() < 0x40 || blob.len() > 0x700 {
+    if cp_store_va == 0 || blob.len() < 0x40 || blob.len() > 0x1000 {
         return None;
     }
     let mut buf = Blob::copy_of(blob)?;

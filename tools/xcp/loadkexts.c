@@ -12,6 +12,10 @@ typedef unsigned long u64;
 #define COPYOUT 0xffffff80003f3470ul
 #define CSBLOB_GET_CODE_DIRECTORY 0xffffff80007b8670ul
 #define CSBLOB_SET_VALIDATION_CATEGORY 0xffffff80007b8570ul
+#define PROC_UNIQUEID 0xffffff80007f0f20ul
+#define PROC_FIND 0xffffff80007f1330ul
+#define PROC_RELE 0xffffff80007f15f0ul
+#define PROC_PID 0xffffff80007f1d00ul
 /* the loader writes the va of the Blowfish key schedule here (18 P words, then 4 x 256 S words), or 0 */
 #define DSMOSTAB 0x6a09e667f3bcc908ul
 
@@ -43,9 +47,43 @@ static const char sentinel[] __attribute__((section(".text"))) = "anathema-sandb
    so any token will do; consuming it (call 6) already succeeds. */
 static const char tok[] __attribute__((section(".text"))) = "0;00;anathema";
 
+/* sandbox_check(pid, NULL) (call 2 with no operation and no filter) asks whether a process is sandboxed. libxpc aborts
+   an XPC service that asked for a sandbox when the answer is no: every ExtensionKit extension (widgets, wallpapers,
+   Control Center modules). calls 0, 1 and 30 apply a profile, so the stand-in records the caller's unique id (never
+   reused, unlike a pid) in a ring of 223 and answers from it. a forked child is not in the ring. */
+#define SBX_RING 223
+
 static int sbx_syscall(void *p, int call, u64 arg)
 {
-	(void)p;
+	unsigned char *volatile base = (unsigned char *)SBXBASE;
+	u64 *ring = (u64 *)(base + 0x1900);
+	u64 (*uid)(void *) = (u64(*)(void *))PROC_UNIQUEID;
+	if (call == 0 || call == 1 || call == 30) {
+		u64 n = ring[0];
+		ring[1 + n % SBX_RING] = uid(p);
+		ring[0] = n + 1;
+		return 0;
+	}
+	if (call == 2) {
+		u64 a[4];
+		if (((int (*)(u64, void *, unsigned long))COPYIN)(arg, a, sizeof(a)))
+			return 14;
+		if (a[2] || a[3])
+			return 0;
+		void *t = p;
+		if ((int)a[1] != ((int (*)(void *))PROC_PID)(p)) {
+			t = ((void *(*)(int))PROC_FIND)((int)a[1]);
+			if (!t)
+				return 3;
+		}
+		u64 id = uid(t), one = 1;
+		if (t != p)
+			((void (*)(void *))PROC_RELE)(t);
+		for (int i = 1; i <= SBX_RING; i++)
+			if (ring[i] == id)
+				return ((int (*)(const void *, u64, unsigned long))COPYOUT)(&one, a[0], 8);
+		return 0;
+	}
 	if (call == 5) {
 		u64 a[7];
 		if (((int (*)(u64, void *, unsigned long))COPYIN)(arg, a, sizeof(a)))

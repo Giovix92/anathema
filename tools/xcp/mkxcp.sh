@@ -20,4 +20,4 @@ build() { # source, output, linker options
 }
 build commpage_stub.c xcp.bin --at .text.a=0 --at .text.b=0x100 --max 0x400
 build commpage_enter.c xcp2.bin --at .anxcave=0 --at .anxcave2=0x40 --max 0x3c0
-build loadkexts.c xcp3.bin --at .anxcave=0 --max 0x700
+build loadkexts.c xcp3.bin --at .anxcave=0 --max 0x1000

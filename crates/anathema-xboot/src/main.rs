@@ -514,7 +514,18 @@ mod uefi_app {
             com1("anathema-xboot: load_init_program bytes differ, loadkexts not installed\n");
             return;
         }
-        let dst_va = CP_STORE_VA - 0x800 + 0x900;
+        // 0x700 bytes fit after the commpage store; a bigger stub goes into the unused plist reserve below the dsmos table
+        let dst_va = if buf.len() <= 0x700 {
+            CP_STORE_VA + 0x100
+        } else {
+            let va = SBX_VA - 0x3000;
+            if PLIST_END_VA == 0 || PLIST_END_VA > va {
+                com1("anathema-xboot: prelink plist reaches the loadkexts area, loadkexts not installed
+");
+                return;
+            }
+            va
+        };
         core::ptr::write_bytes(SBX_VA.wrapping_sub(KBASE) as *mut u8, 0, 0x2000);
         core::ptr::copy_nonoverlapping(buf.as_ptr(), dst_va.wrapping_sub(KBASE) as *mut u8, buf.len());
         let _ = patch_jmp_rel32(site, &want, KBASE + LOAD_INIT_PA, dst_va, 6);
