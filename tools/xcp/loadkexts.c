@@ -10,6 +10,8 @@ typedef unsigned long u64;
 #define DSMOS_PAGE_TRANSFORM_HOOK 0xffffff8000297fe0ul
 #define COPYIN 0xffffff80003f32c0ul
 #define COPYOUT 0xffffff80003f3470ul
+#define CSBLOB_GET_CODE_DIRECTORY 0xffffff80007b8670ul
+#define CSBLOB_SET_VALIDATION_CATEGORY 0xffffff80007b8570ul
 /* the loader writes the va of the Blowfish key schedule here (18 P words, then 4 x 256 S words), or 0 */
 #define DSMOSTAB 0x6a09e667f3bcc908ul
 
@@ -63,6 +65,28 @@ static int amfi_syscall(void *p, int call, u64 arg)
 	return ((int (*)(const void *, u64, unsigned long))COPYOUT)(&res, a[6], 8);
 }
 
+/* vnode_check_signature (ops+0x980): AMFI marks binaries from the trust cache as platform binaries with
+   validation category "platform". many Apple programs check that about themselves or their peers (SecurityAgent,
+   AppSandbox's binary identity in WallpaperAgent and other agents, which trap without it). there is no trust
+   cache, so the stand-in trusts the platform field of the CodeDirectory, which Apple sets on its own binaries.
+   every signed binary also gets CS_SIGNED, which AMFI sets once it has checked the signature: csops refuses the
+   validation category (secinitd, so every app-sandboxed agent) and the entitlements without it. nothing verifies
+   the signature, nor that Apple made it. */
+static int amfi_check_signature(void *vp, void *label, int cpu, void *blob, u32 *cs_flags, u32 *signer)
+{
+	(void)vp;
+	(void)label;
+	(void)cpu;
+	(void)signer;
+	const unsigned char *cd = ((const unsigned char *(*)(void *))CSBLOB_GET_CODE_DIRECTORY)(blob);
+	*cs_flags |= 0x20000000;
+	if (cd && cd[38]) {
+		*cs_flags |= 0x4000000;
+		((int (*)(void *, u32))CSBLOB_SET_VALIDATION_CATEGORY)(blob, 1);
+	}
+	return 0;
+}
+
 static void register_sandbox(void)
 {
 	/* volatile: keeps the compiler from folding SBXBASE + offset into new constants the loader cannot relocate */
@@ -86,6 +110,7 @@ static void register_sandbox(void)
 	*(const char **)(am + 0x8) = afn;
 	*(void **)(am + 0x20) = amops;
 	*(void **)(amops + 0x3a8) = (void *)amfi_syscall;
+	*(void **)(amops + 0x980) = (void *)amfi_check_signature;
 	((reg_t)MAC_POLICY_REGISTER)(am, am + 0x50, 0);
 	/* sysctl node security.mac.sandbox and the string leaf sentinel (struct sysctl_oid, 0x50 bytes each) */
 	unsigned char *node = conf + 0xb00, *leaf = conf + 0xb60, *kids = conf + 0xbc0;
