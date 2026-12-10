@@ -29,7 +29,9 @@ class Fat32:
         self.csize = self.bps * self.spc
         self.data = (rsvd + nfats * fatsz) * self.bps
         self.fat = self.read(rsvd * self.bps, fatsz * self.bps)
+        # Windows leaves "NO NAME" here (the label is in the root directory), so the bootstrap checks the serial
         self.label = bs[71:82].decode('ascii', 'replace').strip()
+        self.serial = bs[67:71].hex()
 
     def read(self, off, n):
         # raw Windows volumes only take sector-aligned reads
@@ -127,7 +129,8 @@ BOOT = r'''#!/bin/sh
 #     sh /tmp/r.sh /dev/rdiskNsM
 RAW=${1:-}
 [ -c "$RAW" ] || { echo "usage: sh /tmp/r.sh /dev/rdiskNsM   (the TAHOESTG partition, with the r)"; exit 1; }
-/bin/dd if="$RAW" bs=512 count=1 2>/dev/null | /usr/bin/grep -aq TAHOESTG || { echo "$RAW is not TAHOESTG"; exit 1; }
+[ "$(/bin/dd if="$RAW" bs=512 count=1 2>/dev/null | /usr/bin/od -An -tx1 -j67 -N4 | /usr/bin/tr -d ' \n')" = %(serial)s ] ||
+	{ echo "$RAW is not the TAHOESTG this was made from (FAT serial %(serial)s)"; exit 1; }
 W=/tmp/tstg
 /bin/mkdir -p $W
 /bin/cat > $W/raw.map <<'MAP'
@@ -167,7 +170,7 @@ def main():
         miss = [n for n in SMALL if n not in have]
         if miss:
             sys.exit('missing on the volume: ' + ' '.join(miss))
-        text = BOOT % {'label': v.label, 'map': '\n'.join(lines), 'small': ' '.join(SMALL)}
+        text = BOOT % {'label': v.label, 'serial': v.serial,'map': '\n'.join(lines), 'small': ' '.join(SMALL)}
         open(a.arg, 'w', newline='\n').write(text)
         print('wrote %s (%d bytes, %d files mapped)' % (a.arg, len(text), len(lines)))
     else:
