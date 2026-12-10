@@ -15,11 +15,14 @@
 #            compatibility check (e.g. -BoardId Mac-E1008331FDC96864 -Model MacBookPro16,1); -BoardId off removes it
 #   -Put F[,F2,...]  copy D:\anathema-cache\F (and F2, ...) into \anathema, e.g. -Put dump.sh (the Recovery
 #            diagnostics script) or -Put tahoe\esp\xcp3.bin,tahoe\esp\xdsmos.bin (what a Tahoe install needs)
+#   -Fix     for a Tahoe already installed by tahoe-install.sh: put tahoe-fix.sh in \anathema, keep the installed
+#            system's boot args as xargs-tahoe.txt and boot Recovery next (xargs-recovery.txt); tahoe-fix.sh, run
+#            from the Recovery Terminal, changes the installed volume and points the stick back at it
 #   -Get     copy report.txt, kernel-prev.log, boot.log and the Recovery Terminal dumps (dmesg.txt, ioreg.txt, hid.txt) to D:\anathema-cache\tuf-report\<time>
 # Usage: powershell -ExecutionPolicy Bypass -File D:\anathema-cache\tuf-esp.ps1 -Get
 # It needs administrator rights. Started from a normal PowerShell it asks for them (UAC), waits for the elevated
 # copy and prints its output; that output is also kept in D:\anathema-cache\tuf-esp-last.log.
-param([switch]$Diag, [switch]$Normal, [switch]$Get, [switch]$Loader, [int]$Timed = -1, [string]$ArgsFile = '', [string]$Kc = '', [ValidateSet('', 'off', 'on')][string]$Fixes = '', [string]$BoardId = '', [string]$Model = '', [string]$Put = '', [string]$LoaderFile = 'xcp-m27\BOOTX64.EFI')
+param([switch]$Diag, [switch]$Normal, [switch]$Get, [switch]$Fix, [switch]$Loader, [int]$Timed = -1, [string]$ArgsFile = '', [string]$Kc = '', [ValidateSet('', 'off', 'on')][string]$Fixes = '', [string]$BoardId = '', [string]$Model = '', [string]$Put = '', [string]$LoaderFile = 'xcp-m27\BOOTX64.EFI')
 $ErrorActionPreference = 'Stop'
 $cache = 'D:\anathema-cache'
 $log = "$cache\tuf-esp-last.log"
@@ -105,6 +108,21 @@ $body = {
             Copy-Item $src $dst -Force
             if ((Get-FileHash $src).Hash -ne (Get-FileHash $dst).Hash) { throw "$one on the stick does not match" }
             "put $one ($((Get-Item $dst).Length) bytes)"
+        }
+        if ($Fix) {
+            if (-not (Test-Path "$a\xargs-recovery.txt")) { throw 'no xargs-recovery.txt: tahoe-install.sh has not set this stick up for an installed Tahoe' }
+            $rec = (Get-Content -Raw "$a\xargs-recovery.txt").Trim()
+            $cur = (Get-Content -Raw "$a\xargs.txt").Trim()
+            if ($cur -ne $rec) { Set-Content -NoNewline -Encoding ascii "$a\xargs-tahoe.txt" $cur }
+            if (-not (Test-Path "$a\xargs-tahoe.txt")) { throw 'the stick already boots Recovery and there is no xargs-tahoe.txt' }
+            $src = Join-Path $PSScriptRoot 'tahoe-fix.sh'
+            if (-not (Test-Path $src)) { $src = Join-Path $cache 'tahoe-fix.sh' }
+            $text = [IO.File]::ReadAllText($src) -replace "`r", ''
+            [IO.File]::WriteAllText("$a\tahoe-fix.sh", $text, (New-Object Text.UTF8Encoding $false))
+            Set-Content -NoNewline -Encoding ascii "$a\xargs.txt" $rec
+            "installed system's boot args kept in xargs-tahoe.txt: $(Get-Content "$a\xargs-tahoe.txt")"
+            "next boot is Recovery: $rec"
+            "put tahoe-fix.sh ($((Get-Item "$a\tahoe-fix.sh").Length) bytes)"
         }
         if ($BoardId -eq 'off') {
             if (Test-Path "$a\xboardid") { Remove-Item "$a\xboardid" }

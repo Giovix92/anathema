@@ -379,6 +379,13 @@ PLIST
 /usr/bin/printf '\034\347\063\127\272\331\260\213\243\271\037\175' > "$V/private/etc/kcpassword"
 /bin/chmod 600 "$V/private/etc/kcpassword"
 
+# watchdogd needs an IOWatchdog service, which only a Mac's platform driver publishes. Without one it exits
+# cleanly in a VM (kern.hv_vmm_present) but traps on bare metal, and its job has PanicOnConsecutiveCrash, so
+# on the TUF the second crash panicked the kernel a few seconds after the desktop came up. Upstream's 27 root
+# keeps it off too. This also turns off Apple's userspace hang watchdog.
+D="$V/System/Library/LaunchDaemons/com.apple.watchdogd.plist"
+[ -f "$D" ] && /bin/mv "$D" "$D.off" && say "watchdogd off (no IOWatchdog on a PC)"
+
 # --- 9. checks
 say "checks:"
 miss=0
