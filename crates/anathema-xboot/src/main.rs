@@ -341,6 +341,79 @@ mod uefi_app {
         out
     }
 
+    /// Shrinks the resizable BARs of every NVIDIA display controller to 256 MB at the same base (see rebar.rs).
+    /// Returns one line per BAR for the screen and boot.log.
+    fn shrink_gpu_bars() -> String {
+        use anathema_xboot::rebar::*;
+        use anathema_xboot::xhci::{ecam_offset, parse_mcfg};
+        let mut out = String::new();
+        let mut windows = Vec::new();
+        for at in xsdt_tables() {
+            let t = unsafe { acpi_table(at) };
+            if t.len() >= 4 && &t[..4] == b"MCFG" {
+                windows = parse_mcfg(t);
+            }
+        }
+        let r32 = |a: u64| unsafe { core::ptr::read_volatile(a as *const u32) };
+        let w32 = |a: u64, v: u32| unsafe { core::ptr::write_volatile(a as *mut u32, v) };
+        let w16 = |a: u64, v: u16| unsafe { core::ptr::write_volatile(a as *mut u16, v) };
+        for w in windows.iter().filter(|w| w.segment == 0) {
+            for bus in w.bus_start..=w.bus_end {
+                for dev in 0..32u8 {
+                    for func in 0..8u8 {
+                        let cfg = w.base + ecam_offset(bus, dev, func);
+                        let id = r32(cfg);
+                        if id & 0xffff == 0xffff {
+                            if func == 0 {
+                                break;
+                            }
+                            continue;
+                        }
+                        let multi = (r32(cfg + 0xc) >> 16) & 0x80 != 0;
+                        if id & 0xffff == 0x10de && r32(cfg + 8) >> 24 == 0x03 {
+                            if let Some(cap) = find_pcie_ext_cap(CAP_REBAR, |o| r32(cfg + o as u64)) {
+                                let nbars = ((r32(cfg + cap as u64 + 8) >> 5) & 7).clamp(1, 6) as u64;
+                                for i in 0..nbars {
+                                    let capr = r32(cfg + cap as u64 + 4 + 8 * i);
+                                    let ctl_at = cfg + cap as u64 + 8 + 8 * i;
+                                    let ctl = r32(ctl_at);
+                                    let (bar, cur) = ((ctl & 7) as u64, ((ctl >> 8) & 0x3f) as u8);
+                                    let _ = write!(out, "gpu {:02x}:{:02x}.{} {:04x}:{:04x}: bar{} {} MB", bus, dev, func, id & 0xffff, id >> 16, bar, 1u64 << cur);
+                                    let Some(size) = pick_size(capr, cur, TARGET_SIZE) else {
+                                        let _ = writeln!(out, ", left alone (supported {:#x})", capr >> 4);
+                                        continue;
+                                    };
+                                    let at = cfg + 0x10 + 4 * bar;
+                                    let (lo, hi) = (r32(at), r32(at + 4));
+                                    let cmd = r32(cfg + 4) as u16;
+                                    w16(cfg + 4, cmd & !2);
+                                    w32(ctl_at, with_size(ctl, size));
+                                    w32(at, lo);
+                                    if (lo >> 1) & 3 == 2 {
+                                        w32(at + 4, hi);
+                                    }
+                                    w16(cfg + 4, cmd);
+                                    let now = ((r32(ctl_at) >> 8) & 0x3f) as u8;
+                                    let _ = writeln!(
+                                        out,
+                                        " -> {} MB, base {:#x} -> {:#x}",
+                                        1u64 << now,
+                                        ((hi as u64) << 32) | (lo & !0xf) as u64,
+                                        ((r32(at + 4) as u64) << 32) | (r32(at) & !0xf) as u64
+                                    );
+                                }
+                            }
+                        }
+                        if func == 0 && !multi {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Points the SMBIOS entries of `cfg_tables` at a copy of the firmware's tables that names `id` as the
     /// product (see smbios.rs). Returns a line for the screen and boot.log.
     fn mac_smbios(cfg_tables: &mut [([u8; 16], u64)], id: &anathema_xboot::smbios::Identity) -> String {
@@ -1439,6 +1512,13 @@ mod uefi_app {
                 String::from("xhci: handoff off (\\anathema\\xnousbhandoff)\n")
             } else {
                 release_xhci_ownership()
+            };
+        // a dgpu-only laptop's huge bar1 holds the boot screen; IOPCIFamily misreads it and the screen freezes
+        let usb_note = usb_note
+            + &if fs.read(cstr16!("\\anathema\\xkeepgpubars")).is_ok() {
+                String::from("gpu: bars left alone (\\anathema\\xkeepgpubars)\n")
+            } else {
+                shrink_gpu_bars()
             };
         print!("{}", usb_note);
         // pre-boot dma protection leaves the amd iommu on; macos has no driver for it and its msis get dropped
