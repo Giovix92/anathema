@@ -80,6 +80,11 @@ if [ -f "$A/nv.map" ]; then
 		/bin/mv -f "$A/xkc-nv.bin" "$A/xkc.bin" || die "could not put the NVIDIA collection in place"
 	fi
 	echo "kext collection: NVIDIA (the previous one is xkc-prev.bin)"
+	# a staged xstop-nv (e.g. T300) arms the loader's timed reset for the first NVIDIA boot, so its kernel log
+	# survives even when the screen never comes back
+	if [ -f "$A/xstop-nv" ]; then
+		/bin/mv -f "$A/xstop-nv" "$A/xstop" && echo "timed reset for the next boot: $(/bin/cat "$A/xstop")"
+	fi
 	ARGS=xargs-tahoe-nv.txt
 fi
 
