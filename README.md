@@ -8,11 +8,11 @@ Anathema starts Apple's real Intel macOS kernel from its own UEFI loader, with n
 * **Test machine: ASUS TUF Gaming A15 FA507NU** (AMD Ryzen 7 7735HS, 8 cores / 16 threads), booted from a USB stick.
 
 > [!WARNING]
-> **Not usable yet.** On the TUF it reaches Apple's recovery environment, not a desktop. A full Tahoe install boots to a working desktop in QEMU only, with macOS security checks switched off (see below). Most of the code was written with an AI (Claude Code) under human direction. It has bugs and has not been audited. Read it as a research log.
+> **Not usable yet.** A full Tahoe install now boots to the desktop on the TUF, but with no GPU driver it is very slow and draws badly, and it runs with macOS security checks switched off (see below). Most of the code was written with an AI (Claude Code) under human direction. It has bugs and has not been audited. Read it as a research log.
 
 ## Where it stands
 
-<sub>Updated 2026-12-09. Kernel: macOS 27.2.1 (`xnu-13432.41.4`, 26B131). Userspace: Apple's x86_64 Tahoe 26.7.3 (25G342), and its recovery (BaseSystem 25G83).</sub>
+<sub>Updated 2026-12-10. Kernel: macOS 27.2.1 (`xnu-13432.41.4`, 26B131). Userspace: Apple's x86_64 Tahoe 26.7.3 (25G342), and its recovery (BaseSystem 25G83).</sub>
 
 | On the TUF A15 | |
 | --- | :---: |
@@ -21,9 +21,9 @@ Anathema starts Apple's real Intel macOS kernel from its own UEFI loader, with n
 | Recovery UI (Language Chooser, main menu, Terminal) | ✅ |
 | Internal keyboard (PS/2) and trackpad (I2C HID, pointer and multitouch) | ✅¹ |
 | Ethernet (Realtek RTL8168): DHCP, ping, HTTPS by IP address | ✅¹ |
-| DNS, so Safari | 🧪² |
-| Installing Tahoe to a disk | 🚧³ |
-| Booting an installed Tahoe | 🧪⁴ |
+| DNS, so Safari | ✅² |
+| Installing Tahoe to a disk | ✅³ |
+| Booting an installed Tahoe | ✅⁴ |
 | GPU acceleration (Radeon 680M, RTX 4050) | ❌ |
 | Wi-Fi (MediaTek MT7921) | ➖ |
 
@@ -35,7 +35,7 @@ Anathema starts Apple's real Intel macOS kernel from its own UEFI loader, with n
 
 ³ Apple's installer app refuses to run ("cannot be installed on this computer"; its `IA.bundle` plugin fails to load). The way around it: `anathema-media payload-stage` (on the `dev` branch) turns the installer's system payload into pieces that Recovery can read from FAT32, and Recovery writes them to an APFS volume with Apple's own `aa`.
 
-⁴ Works in QEMU, see the next section. Not tried on the TUF yet.
+⁴ On 2026-12-10 the TUF booted the installed Tahoe to the desktop: Finder, Dock, System Settings, and Safari loading google.com. Everything is drawn by the CPU on the firmware framebuffer ("Graphics: Display 7 MB"), so it is very slow (the Dock took about 4 minutes on the first boot) and translucent views and widgets draw wrongly. Storage shows "Zero KB available", not looked into yet. The first boots panicked because `watchdogd` traps on bare metal when no `IOWatchdog` service exists; `tahoe-install.sh` now turns it off.
 
 ### In QEMU: a full Tahoe install
 
@@ -65,7 +65,7 @@ To get there, the loader's stand-ins now answer more of what macOS asks:
 ### Next
 
 1. The remaining extension crashes and a Preboot volume for `cryptexd` (Spotlight and the aerial wallpapers wait for a GPU with Metal, so for real hardware).
-2. Install and boot the same Tahoe on the TUF (`tools/m27/tahoe-stage.ps1`, then `tahoe-install.sh` from Recovery).
+2. On the TUF: graphics acceleration first, since without it the desktop is barely usable.
 3. Graphics acceleration (see below), then audio, battery and sleep.
 
 ### NVIDIA graphics: plan
