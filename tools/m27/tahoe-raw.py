@@ -156,7 +156,7 @@ exit 1
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('cmd', choices=['map', 'script', 'where'])
+    ap.add_argument('cmd', choices=['map', 'script', 'where', 'line'])
     ap.add_argument('vol')
     ap.add_argument('arg', nargs='?')
     ap.add_argument('--offset', type=int, default=0)
@@ -173,6 +173,14 @@ def main():
         text = BOOT % {'label': v.label, 'serial': v.serial,'map': '\n'.join(lines), 'small': ' '.join(SMALL)}
         open(a.arg, 'w', newline='\n').write(text)
         print('wrote %s (%d bytes, %d files mapped)' % (a.arg, len(text), len(lines)))
+    elif a.cmd == 'line':
+        # one file's map line (name size parts), with the volume's FAT serial first, for tahoe-fix.sh
+        for name, size, first in v.files():
+            if name == a.arg:
+                parts = [p for o, n in v.runs(first, size) for p in dd_parts(o, n)]
+                sys.stdout.buffer.write(('serial %s\n%s %d %s\n' % (v.serial, name, size, ' '.join('%d:%d:%d' % p for p in parts))).encode())
+                return
+        sys.exit('%s not found' % a.arg)
     else:
         for name, size, first in v.files():
             if name == a.arg:

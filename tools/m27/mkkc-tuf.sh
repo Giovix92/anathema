@@ -3,6 +3,8 @@
 # D:\anathema-cache\kdk-keep, with anathema-kc.exe (cargo build --release -p anathema-kc in D:\anathema-wt).
 # usage: [EXT_FIRST="dir1 dir2"] mkkc-tuf.sh OUT [extra root ids...]
 # EXT_FIRST folders go before the KDKs: --prefer-last takes bundles from the last --ext, which must stay 26B131
+# DROP="id ..." leaves those ids out of the default roots (NullMoth's NVRMFB needs IONDRVSupport gone, or the
+# firmware framebuffer keeps display index 0)
 #
 # The TUF's collection with keyboard, trackpad and Ethernet (kc-input-eth.bin) is:
 #   cd /d/anathema-cache
@@ -15,7 +17,7 @@
 # Neither is in git. Put the result on the stick with tuf-esp.ps1 -Kc kc-input-eth.bin.
 K=/d/anathema-cache/kdk-keep
 OUT=$1; shift
-ROOTS="com.apple.driver.AppleACPIPlatform com.apple.kec.corecrypto com.apple.kec.AppleEncryptedArchive com.apple.kec.XrtHostedXnu com.apple.kec.Libm com.apple.kec.Compression com.apple.kec.pthread com.apple.security.AppleImage4 com.apple.kext.CoreTrust $(tr -d '\r' < /d/anathema-wt/tools/kc-roots.txt | grep -v '^#' | grep -v '^$')"
+ROOTS="com.apple.driver.AppleACPIPlatform com.apple.kec.corecrypto com.apple.kec.AppleEncryptedArchive com.apple.kec.XrtHostedXnu com.apple.kec.Libm com.apple.kec.Compression com.apple.kec.pthread com.apple.security.AppleImage4 com.apple.kext.CoreTrust $(tr -d '\r' < /d/anathema-wt/tools/kc-roots.txt | grep -v '^#' | grep -v '^$' | grep -vxF -e _none_ $(for d in $DROP; do printf -- '-e %s ' "$d"; done))"
 PL=""; for p in com.apple.kec.corecrypto com.apple.kec.Compression com.apple.kec.pthread com.apple.kec.Libm com.apple.kec.AppleEncryptedArchive com.apple.kec.XrtHostedXnu com.apple.security.AppleImage4; do PL="$PL --prefer-last $p"; done
 /d/anathema-wt/target/release/anathema-kc.exe --kernel $K/26B131/System/Library/Kernels/kernel \
   $(for d in $EXT_FIRST; do printf -- "--ext %s " "$d"; done)--ext $K/25G342/System/Library/Extensions --ext $K/26B131/System/Library/Extensions \
