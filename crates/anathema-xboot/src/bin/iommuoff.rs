@@ -1,9 +1,11 @@
-//! anathema-iommuoff: an OpenCore driver that turns off an AMD IOMMU the firmware left on, at ExitBootServices.
+//! anathema-iommuoff: an OpenCore driver that turns off an AMD IOMMU the firmware left on, once ExitBootServices returns.
 //!
 //! The same step anathema-xboot does after its own exit (see iommu.rs), for sticks that boot macOS with OpenCore.
 //! Firmware with pre-boot DMA protection (the ASUS TUF A15) hands the IOMMU over enabled; macOS has no AMD IOMMU
 //! driver, its MSIs never arrive, and NVMe and xHCI never finish starting (Recovery stays at about 5 %).
-//! Linked as a boot-service driver so the image, and the exit callback in it, stays loaded after its entry returns.
+//! It wraps gBS->ExitBootServices and acts only after a successful exit: an exit-event callback ran before the
+//! firmware's own IOMMU exit handler, which then waited on the disabled unit and the boot stopped at EXITBS:START.
+//! Linked as a boot-service driver so the image, and the wrapper in it, stays loaded after its entry returns.
 
 #![cfg_attr(target_os = "uefi", no_std)]
 #![cfg_attr(target_os = "uefi", no_main)]
@@ -17,12 +19,13 @@ fn main() {}
 #[cfg(target_os = "uefi")]
 mod driver {
     use anathema_xboot::iommu::{parse_ivrs, CONTROL, CONTROL_IOMMU_EN};
-    use core::ffi::c_void;
-    use core::ptr::NonNull;
     use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-    use uefi::boot::{self, EventType, Tpl};
     use uefi::prelude::*;
     use uefi::println;
+    use uefi_raw::{Handle, Status as RawStatus};
+
+    type ExitFn = unsafe extern "efiapi" fn(Handle, usize) -> RawStatus;
+    static ORIG_EXIT: AtomicUsize = AtomicUsize::new(0);
 
     const MAX: usize = 8;
     static BASES: [AtomicU64; MAX] = [const { AtomicU64::new(0) }; MAX];
@@ -59,11 +62,45 @@ mod driver {
         }
     }
 
-    unsafe extern "efiapi" fn on_exit(_e: uefi::Event, _ctx: Option<NonNull<c_void>>) {
-        for b in BASES.iter().take(COUNT.load(Ordering::Relaxed)) {
-            let p = (b.load(Ordering::Relaxed) + CONTROL) as *mut u64;
-            unsafe { core::ptr::write_volatile(p, core::ptr::read_volatile(p) & !CONTROL_IOMMU_EN) };
+    unsafe extern "efiapi" fn exit_then_off(image: Handle, map_key: usize) -> RawStatus {
+        let orig: ExitFn = unsafe { core::mem::transmute(ORIG_EXIT.load(Ordering::Relaxed)) };
+        let st = unsafe { orig(image, map_key) };
+        if st == RawStatus::SUCCESS {
+            for b in BASES.iter().take(COUNT.load(Ordering::Relaxed)) {
+                let p = (b.load(Ordering::Relaxed) + CONTROL) as *mut u64;
+                unsafe { core::ptr::write_volatile(p, core::ptr::read_volatile(p) & !CONTROL_IOMMU_EN) };
+            }
         }
+        st
+    }
+
+    /// CRC-32 (IEEE, as UEFI table headers use) of `d`.
+    fn crc32(d: &[u8]) -> u32 {
+        let mut c = !0u32;
+        for &b in d {
+            c ^= b as u32;
+            for _ in 0..8 {
+                c = if c & 1 != 0 { (c >> 1) ^ 0xedb8_8320 } else { c >> 1 };
+            }
+        }
+        !c
+    }
+
+    /// Points gBS->ExitBootServices at the wrapper and fixes the table's CRC.
+    unsafe fn hook_exit() -> bool {
+        let Some(st) = uefi::table::system_table_raw() else { return false };
+        let bs = unsafe { st.as_ref().boot_services };
+        if bs.is_null() {
+            return false;
+        }
+        unsafe {
+            ORIG_EXIT.store((*bs).exit_boot_services as usize, Ordering::Relaxed);
+            (*bs).exit_boot_services = exit_then_off;
+            (*bs).header.crc = 0;
+            let len = (*bs).header.size as usize;
+            (*bs).header.crc = crc32(core::slice::from_raw_parts(bs as *const u8, len));
+        }
+        true
     }
 
     pub fn run() -> Status {
@@ -83,12 +120,11 @@ mod driver {
         if n == 0 {
             return Status::SUCCESS;
         }
-        match unsafe { boot::create_event(EventType::SIGNAL_EXIT_BOOT_SERVICES, Tpl::NOTIFY, Some(on_exit), None) } {
-            Ok(_) => Status::SUCCESS,
-            Err(e) => {
-                println!("anathema-iommuoff: exit event failed: {:?}", e.status());
-                e.status()
-            }
+        if unsafe { hook_exit() } {
+            Status::SUCCESS
+        } else {
+            println!("anathema-iommuoff: no boot services table, iommu left on");
+            Status::UNSUPPORTED
         }
     }
 }
