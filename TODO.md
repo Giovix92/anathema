@@ -5,6 +5,7 @@ Open work, roughly in order. Pick one and say so in a GitHub issue.
 ## What a stick weakens
 Testers should know these checks are relaxed on every boot:
 - **APFS key services.** apfs no longer waits for AppleKeyStore (not in the collection) when it needs a volume key; it is told the service is missing. Encrypted volumes, such as a FileVault Data volume on an internal disk, fail to mount and stay locked instead of hanging mount_apfs and the recovery UI. Nothing is unlocked; it only means recovery cannot open them.
+- **AMD IOMMU off.** Firmware with pre-boot DMA protection (the ASUS TUF A15) leaves the AMD IOMMU on, and macOS has no driver for it, so its interrupts never arrive. The loader (and `anathema-iommuoff.efi`, the same step as an OpenCore driver) turns it off when the firmware hands over. Weakens: no DMA protection from then on, the state the firmware's "IOMMU: Disabled" setting gives. `\anathema\xkeepiommu` keeps it on.
 
 ## Getting to the installer
 - [ ] **WindowServer on real hardware.** The current blocker: launchd's `posix_spawn` of WindowServer fails with errno 2 (`ENOENT`). Suspected cause: the macOS 27 kernel running with a userspace from a different build. Not confirmed. In QEMU WindowServer now starts and stays up; those fixes have not been tried on the real PC.
